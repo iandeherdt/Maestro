@@ -55,8 +55,8 @@ type Proof struct {
 	// Screenshots the service took, and what it has to say about them.
 	Screenshots    []shotLink
 	ScreenshotNote string
-	// Assessment is the agent's own judgement, with what the service
-	// found of its evidence. Nil when self-review is off.
+	// Assessment is the agent's report on its own work, with what the
+	// service found of its evidence. Nil when self-review is off.
 	Assessment *assess.Assessment
 }
 
@@ -126,16 +126,19 @@ type flagLine struct{ rule, path, detail string }
 // the evidence and the problems are the agent's or the ticket's text and
 // appear only as inline code or fenced; the rest is the service's.
 func assessment(b *strings.Builder, a *assess.Assessment) {
-	if a.Skipped != "" {
-		b.WriteString("The agent did not judge its own work: " + a.Skipped + ".\n")
+	if !a.Reported {
+		b.WriteString("The agent did not report a judgement of its own work.\n")
+		if len(a.Criteria) > 0 {
+			b.WriteString("\nThe ticket's acceptance criteria:\n\n")
+			for _, c := range a.Criteria {
+				b.WriteString("- " + code(c.Text) + "\n")
+			}
+		}
 		return
 	}
-	rounds := "round"
-	if a.Rounds != 1 {
-		rounds = "rounds"
-	}
-	fmt.Fprintf(b, "Before this was published, the agent judged its own work against these criteria in %d self-review %s. "+
-		"The service checked the evidence it cites where it could. It is the agent's own judgement: a guide to the change, not proof.\n\n", a.Rounds, rounds)
+	b.WriteString("The agent judged its own work against these acceptance criteria before it finished. " +
+		"Next to the evidence it cites is what the service found of it in the change and the checks' output. " +
+		"It is the agent's own judgement: a guide to the change, not proof.\n\n")
 	if len(a.Criteria) == 0 {
 		b.WriteString("The agent stated no acceptance criteria.\n")
 	}

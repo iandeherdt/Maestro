@@ -42,11 +42,11 @@ own hardware. Each machine works under the Claude subscription of the person who
 3. It creates a fresh copy of the repository in a sandbox and starts Claude Code there with the
    ticket as its task. The agent has no token, no access to your home network and no way to
    reach the service's own files.
-4. When the agent says it is done, the service does not take its word. It runs your verify
-   command (tests, lint) itself. Once that passes, the agent judges its own work against
-   acceptance criteria it wrote at the start, and fixes what falls short
-   ([how](#the-agent-checks-its-own-work)). Then the service inspects the diff: no changes to CI
-   configuration, no credentials, no oversized or binary files, no tampering with paths you protect.
+4. Before it says it is done, the agent judges its own work against acceptance criteria it wrote
+   at the start, and fixes what falls short ([how](#the-agent-checks-its-own-work)). Then the
+   service does not take its word. It runs your verify command (tests, lint) itself, then inspects
+   the diff: no changes to CI configuration, no credentials, no oversized or binary files, no
+   tampering with paths you protect.
 5. If everything passes, the service pushes a branch and opens a pull request under an identity
    of its own: a GitHub App, a GitLab project access token, or a Gitea account. The pull request lists anything a reviewer should look at twice, such as
    removed tests or changed dependencies.
@@ -408,36 +408,29 @@ Things to know:
 
 ### The agent checks its own work
 
-Before you see a pull request, the agent that built it judges it. It does this in three steps:
+The agent that builds a ticket judges its own work before it says it is done. That is the agent's
+job, in its own turns; Maestro asks for it, gives the agent the means, and shows you the result.
 
-1. **It decides what "done" means.** Before it writes code, the agent writes the ticket's
-   acceptance criteria, and for each one the proof it will get: a test, a screenshot, a video, or
-   none for something only reading can show. To set criteria yourself, put a list under a heading
+1. **It decides what "done" means.** Before it writes code, the agent sets the ticket's
+   acceptance criteria and the proof each needs: a test, a screenshot, a video, or none for
+   something only reading can show. To set criteria yourself, put a list under a heading
    **Acceptance criteria** in the ticket. The agent works to yours and may add more.
 2. **It proves them by running the work.** It writes tests that fail without its change and pass
    with it. For a page, it takes pictures with the sandbox's browser and looks at them. For what
    cannot run in the sandbox, such as a Unity game, it asks the service for the checks and
    pictures.
-3. **It judges, and fixes what falls short.** When the checks pass, the service gives the agent one
-   more turn. In it, the agent reads its whole change as a reviewer would, says for each criterion
-   whether it is met and with what evidence, and names anything else it found. If something is
-   missing, it fixes it there, the checks run again, and it judges again: two rounds at most.
+3. **It reviews its own change and fixes what falls short**, then reports: each criterion, met or
+   not, with its evidence, anything it knows and did not fix, and whether it is ready.
 
-The pull request then has a **Self-assessment** section with each criterion, the agent's evidence
-and what the service found of it: whether a test it names is really in the change or in the
-checks' output, whether a file it names is part of the change, and whether a screenshot it names
-was taken. If a criterion is still not met after the last round, the pull request says so at the
-top and stays a draft, even when its checks pass. You decide what to do with it.
+The pull request has a **Self-assessment** section with that report. Next to each piece of
+evidence it says what the service found: whether a test the agent names is really in the change
+or in the checks' output, whether a file it names is part of the change, and whether a screenshot
+it names was taken. The report is information for you. It does not hold the pull request back;
+your checks do that, as before.
 
-It costs one or two extra turns per ticket. Settings:
-
-```sh
-maestro settings set review.max_rounds 3     # at most 5
-maestro settings set review.enabled false    # switch it off for the project
-```
-
-The label `review:off` switches it off for one ticket. To have every self-review check something
-of your own, add it to the settings at the top of `WORKFLOW.md`:
+`maestro settings set review.enabled false` switches it off for the project, and the label
+`review:off` for one ticket. To have the agent judge its work by something of your own, add it to
+the settings at the top of `WORKFLOW.md`:
 
 ```yaml
 review:
@@ -1482,7 +1475,7 @@ Last updated 2026-11-29.
 | `maestro shell`, `maestro talk` (#120) | Written, with tests against stand-ins. Container sandbox only. |
 | `maestro cleanup` and the sweep every 6 hours (#121) | Written, with tests against stand-ins for the board, the code host and the container engine. |
 | Telegram notices and talking to an agent (`maestro telegram`, #122) | Written, with tests against a stand-in for Telegram's API. |
-| The agent checks its own work: acceptance criteria, self-review rounds, Self-assessment on the pull request | Written, with tests against stand-ins for Claude Code, the sandbox and GitHub. Not yet run with a real agent. Videos as proof are not checked yet. |
+| The agent checks its own work: acceptance criteria, its own review, Self-assessment on the pull request | Written, with tests against stand-ins for Claude Code and GitHub. Not yet run with a real agent. Videos as proof are not looked up yet. |
 
 ## Documentation
 

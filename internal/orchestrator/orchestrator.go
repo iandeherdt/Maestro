@@ -1314,13 +1314,9 @@ func (o *Orchestrator) watchChecks(ctx context.Context) {
 		}
 		switch st.State {
 		case ChecksPassed:
-			// Work the agent did not call done in its own judgement stays
-			// a draft (SPEC 13.7); the owner decides.
-			if !rec.KeepDraft {
-				if err := o.d.Checks.MarkReady(ctx, *rec); err != nil {
-					o.d.Log.Warn("pull request not marked ready, will retry", "issue", rec.Identifier, "error", err)
-					continue
-				}
+			if err := o.d.Checks.MarkReady(ctx, *rec); err != nil {
+				o.d.Log.Warn("pull request not marked ready, will retry", "issue", rec.Identifier, "error", err)
+				continue
 			}
 			if err := o.d.Tracker.SetState(ctx, is, o.cfg.Tracker.HandoffState); err != nil {
 				o.d.Log.Warn("hand-off state not written, will retry", "issue", rec.Identifier, "error", err)
@@ -1328,13 +1324,8 @@ func (o *Orchestrator) watchChecks(ctx context.Context) {
 			}
 			o.d.Budget.ClearIssue(id)
 			o.persist()
-			if rec.KeepDraft {
-				o.comment(ctx, is, fmt.Sprintf("Pull request #%d passed its required checks. It stays a draft: in its own judgement the agent did not meet all of its acceptance criteria. See Self-assessment on the pull request.", rec.PRNumber), "")
-				o.tell(is, fmt.Sprintf("Pull request #%d passed its checks. It stays a draft because the agent judged that not all of its criteria are met.", rec.PRNumber))
-			} else {
-				o.comment(ctx, is, fmt.Sprintf("Pull request #%d passed its required checks and is ready for review.", rec.PRNumber), "")
-				o.tell(is, fmt.Sprintf("Pull request #%d passed its checks and is ready for your review.", rec.PRNumber))
-			}
+			o.comment(ctx, is, fmt.Sprintf("Pull request #%d passed its required checks and is ready for review.", rec.PRNumber), "")
+			o.tell(is, fmt.Sprintf("Pull request #%d passed its checks and is ready for your review.", rec.PRNumber))
 			o.dropAwaiting(id)
 			o.release(id)
 		case ChecksFailed:

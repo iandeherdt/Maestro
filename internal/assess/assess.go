@@ -1,6 +1,7 @@
 // Package assess is the building agent's judgement of its own work (SPEC
-// 13.7): the acceptance criteria it works to, its answer in the self-review
-// turn, and what the service could confirm of the evidence it cites.
+// 13.7): the acceptance criteria it works to, the self-assessment it
+// reports in its final message, and what the service found of the evidence
+// it cites. The agent judges; the service only reads and shows the report.
 //
 // Everything here except the service's own check words comes from the
 // agent or from the ticket, and is untrusted text. It is parsed into a
@@ -24,7 +25,7 @@ const (
 	ProofNone       = "none"
 )
 
-// Verdicts of a self-review round.
+// Verdicts of a self-assessment.
 const (
 	Ready  = "ready"
 	Fixing = "fixing"
@@ -34,7 +35,7 @@ const (
 	// MaxCriteria is how many criteria one ticket keeps, the owner's and
 	// the agent's together.
 	MaxCriteria = 12
-	// MaxProblems is how many other problems of one round are kept.
+	// MaxProblems is how many other problems of one report are kept.
 	MaxProblems = 10
 	// maxText caps one criterion, piece of evidence or problem, in runes.
 	maxText = 200
@@ -80,19 +81,17 @@ type Judgement struct {
 	Note  string
 }
 
-// Assessment is the agent's judgement of its work in the last round.
+// Assessment is the agent's latest judgement of its work.
 type Assessment struct {
 	Criteria []Criterion
 	// Judged is parallel to Criteria.
 	Judged []Judgement
-	// Problems are other problems the agent named in its last round.
+	// Problems are other problems the agent named in its latest report.
 	Problems []string
-	// Verdict is ready, fixing, or empty when the answer had none.
+	// Verdict is ready, fixing, or empty when the report had none.
 	Verdict string
-	// Rounds is how many self-review turns ran.
-	Rounds int
-	// Skipped says in the service's words why no self-review ran.
-	Skipped string
+	// Reported is true once the agent gave a self-assessment.
+	Reported bool
 }
 
 var (
@@ -221,28 +220,23 @@ func Merge(have, add []Criterion) []Criterion {
 	return out
 }
 
-// HasAnswer reports whether a message holds a self-review answer.
-func HasAnswer(text string) bool {
+// HasReport reports whether a message holds a self-assessment.
+func HasReport(text string) bool {
 	return reviewRE.MatchString(text) || verdictRE.MatchString(text)
 }
 
-// StartRound clears the last round's answer before a new one is asked for.
-func (a *Assessment) StartRound() {
-	a.Rounds++
-	a.Judged = nil
+// Read takes the self-assessment in text, when it holds one: one
+// "MAESTRO_REVIEW: <n> | met|not met | <evidence>" line per criterion,
+// "MAESTRO_PROBLEM:" lines and one "MAESTRO_VERDICT:" line. It replaces
+// the previous report.
+func (a *Assessment) Read(text string) {
+	if !HasReport(text) {
+		return
+	}
+	a.Reported = true
+	a.Judged = make([]Judgement, len(a.Criteria))
 	a.Problems = nil
 	a.Verdict = ""
-}
-
-// Read takes the self-review answer in text: one "MAESTRO_REVIEW: <n> |
-// met|not met | <evidence>" line per criterion, "MAESTRO_PROBLEM:" lines
-// and one "MAESTRO_VERDICT:" line.
-func (a *Assessment) Read(text string) {
-	if len(a.Judged) != len(a.Criteria) {
-		j := make([]Judgement, len(a.Criteria))
-		copy(j, a.Judged)
-		a.Judged = j
-	}
 	for _, m := range reviewRE.FindAllStringSubmatch(text, -1) {
 		parts := strings.SplitN(m[1], "|", 3)
 		if len(parts) < 2 {

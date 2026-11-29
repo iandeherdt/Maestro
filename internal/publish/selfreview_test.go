@@ -8,33 +8,26 @@ import (
 	"github.com/iandeherdt/Maestro/internal/worker"
 )
 
-func judged(answer string) *assess.Assessment {
+func reported(report string) *assess.Assessment {
 	a := &assess.Assessment{Criteria: []assess.Criterion{
 		{Text: "an empty cart returns 400", Proof: "test", FromTicket: true},
 		{Text: "the handler is in handler.go", Proof: "test"},
 	}}
-	a.StartRound()
-	a.Read(answer)
+	a.Read(report)
 	return a
 }
 
-func TestSelfAssessmentIsShownAndItsEvidenceChecked(t *testing.T) {
+func TestTheAgentsReportIsShownWithWhatTheServiceFound(t *testing.T) {
 	l := newLab(t)
-	l.cfg.Publish.DraftUntilGreen = false
 	l.change("cart_test.go", "package cart\n\nfunc TestEmptyCart(t *testing.T) {}\n")
-	v := worker.VerifyResult{Passed: true, OutputTail: "ok cart", Assessment: judged(
+	v := worker.VerifyResult{Passed: true, OutputTail: "ok cart", Assessment: reported(
 		"MAESTRO_REVIEW: 1 | met | test: TestEmptyCart\nMAESTRO_REVIEW: 2 | met | file: cart_test.go:3\n" +
 			"MAESTRO_PROBLEM: a `problem` @team\nMAESTRO_VERDICT: ready")}
-	rec, rej, err := l.pub.Publish(ctx, l.is, l.ws, v)
-	if err != nil || rej != nil {
+	if _, rej, err := l.pub.Publish(ctx, l.is, l.ws, v); err != nil || rej != nil {
 		t.Fatalf("%+v %v", rej, err)
 	}
-	created := l.hub.bodies[len(l.hub.bodies)-1]
-	if rec.KeepDraft || created["draft"] != false {
-		t.Fatalf("work the agent called done is a draft: %v %v", rec.KeepDraft, created["draft"])
-	}
-	text := created["body"].(string)
-	for _, want := range []string{"## Self-assessment (not verified)", "in 1 self-review round.",
+	text := l.hub.bodies[len(l.hub.bodies)-1]["body"].(string)
+	for _, want := range []string{"## Self-assessment (not verified)", "before it finished",
 		"- **Met** `an empty cart returns 400` (from the ticket), evidence `test: TestEmptyCart`: in the code this change adds.",
 		"- **Met** `the handler is in handler.go`, evidence `file: cart_test.go:3`: the file is part of this change.",
 		"The agent's last verdict: `ready`.", "Other problems the agent named"} {
@@ -42,30 +35,27 @@ func TestSelfAssessmentIsShownAndItsEvidenceChecked(t *testing.T) {
 			t.Errorf("body lacks %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "@team") || strings.Contains(text, "**Self-review**") {
+	if strings.Contains(text, "@team") {
 		t.Errorf("body:\n%s", text)
 	}
 }
 
-func TestWorkTheAgentDidNotCallDoneStaysADraft(t *testing.T) {
+func TestANegativeReportChangesNothingButTheText(t *testing.T) {
 	l := newLab(t)
 	l.cfg.Publish.DraftUntilGreen = false
 	l.change("cart.go", "package cart\n")
-	v := worker.VerifyResult{Passed: true, Assessment: judged(
+	v := worker.VerifyResult{Passed: true, Assessment: reported(
 		"MAESTRO_REVIEW: 1 | met | test: TestNowhere\nMAESTRO_REVIEW: 2 | not met | none\nMAESTRO_VERDICT: fixing")}
 	rec, _, err := l.pub.Publish(ctx, l.is, l.ws, v)
 	if err != nil {
 		t.Fatal(err)
 	}
 	created := l.hub.bodies[len(l.hub.bodies)-1]
-	if !rec.KeepDraft || created["draft"] != true {
-		t.Fatalf("keep draft %v, draft %v", rec.KeepDraft, created["draft"])
-	}
-	if len(rec.Flags) != 1 || !strings.HasPrefix(rec.Flags[0], "Self-review 2 of 2 acceptance criteria") {
-		t.Errorf("flags %q", rec.Flags)
+	if created["draft"] != false || len(rec.Flags) != 0 {
+		t.Fatalf("the report acted as a gate: draft %v, flags %q", created["draft"], rec.Flags)
 	}
 	text := created["body"].(string)
-	for _, want := range []string{"**Self-review** 2 of 2 acceptance criteria do not count as met",
+	for _, want := range []string{
 		"- **Not met** `an empty cart returns 400` (from the ticket), evidence `test: TestNowhere`: not in the code this change adds or in the output of the checks. The cited evidence was not found",
 		"- **Not met** `the handler is in handler.go`, evidence `none`. Judged not met."} {
 		if !strings.Contains(text, want) {
@@ -74,9 +64,9 @@ func TestWorkTheAgentDidNotCallDoneStaysADraft(t *testing.T) {
 	}
 }
 
-func TestSkippedSelfReviewIsSaidButKeepsNoDraft(t *testing.T) {
-	text := body("", nil, Proof{Assessment: &assess.Assessment{Skipped: "no turns were left for it"}}, "")
-	if !strings.Contains(text, "The agent did not judge its own work: no turns were left for it.") {
+func TestNoReportIsSaid(t *testing.T) {
+	text := body("", nil, Proof{Assessment: &assess.Assessment{Criteria: []assess.Criterion{{Text: "x works", FromTicket: true}}}}, "")
+	if !strings.Contains(text, "The agent did not report a judgement of its own work.") || !strings.Contains(text, "- `x works`") {
 		t.Fatalf("body:\n%s", text)
 	}
 	if strings.Contains(body("", nil, Proof{}, ""), "Self-assessment") {

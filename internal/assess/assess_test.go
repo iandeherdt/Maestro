@@ -88,7 +88,10 @@ func assessment() *Assessment {
 
 func TestReadAndGaps(t *testing.T) {
 	a := assessment()
-	a.StartRound()
+	a.Read("no report here\nMAESTRO_STATUS: done")
+	if a.Reported || a.Judged != nil {
+		t.Fatalf("a message without a report was read: %+v", a)
+	}
 	a.Read("Reviewed.\n" +
 		"MAESTRO_REVIEW: 1 | met | test: TestEmptyCart\n" +
 		"MAESTRO_REVIEW: #2 | Met | screenshot: /pricing\n" +
@@ -98,7 +101,7 @@ func TestReadAndGaps(t *testing.T) {
 		"MAESTRO_REVIEW: 2 | maybe | none\n" +
 		"MAESTRO_PROBLEM: the error message is not translated\n" +
 		"MAESTRO_VERDICT: ready\n")
-	if a.Rounds != 1 || a.Verdict != Ready || len(a.Problems) != 1 {
+	if !a.Reported || a.Verdict != Ready || len(a.Problems) != 1 {
 		t.Fatalf("assessment = %+v", a)
 	}
 	if j := a.Judged[0]; !j.Met || j.Kind != "test" || j.Value != "TestEmptyCart" {
@@ -112,11 +115,11 @@ func TestReadAndGaps(t *testing.T) {
 		t.Fatal("a criterion met without evidence counts as done")
 	}
 
-	a.StartRound()
-	if a.Rounds != 2 || a.Verdict != "" || a.Judged != nil {
-		t.Fatalf("a new round kept the old answer: %+v", a)
-	}
+	// A later report replaces the earlier one as a whole.
 	a.Read("MAESTRO_REVIEW: 1 | not met | none\nMAESTRO_VERDICT: fixing")
+	if a.Verdict != Fixing || len(a.Problems) != 0 {
+		t.Fatalf("assessment = %+v", a)
+	}
 	if gaps := a.Gaps(); len(gaps) != 4 || gaps[0] != "criterion 1: judged not met" || gaps[1] != "criterion 2: no judgement was given" {
 		t.Fatalf("gaps = %q", gaps)
 	}
@@ -124,7 +127,6 @@ func TestReadAndGaps(t *testing.T) {
 
 func TestDoneNeedsReadyAndEveryCriterion(t *testing.T) {
 	a := assessment()
-	a.StartRound()
 	all := "MAESTRO_REVIEW: 1 | met | test: TestEmptyCart\nMAESTRO_REVIEW: 2 | met | screenshot: /pricing\n" +
 		"MAESTRO_REVIEW: 3 | met | none\nMAESTRO_REVIEW: 4 | met | file: docs/api.md:12\n"
 	a.Read(all + "MAESTRO_VERDICT: fixing")
@@ -142,7 +144,6 @@ func TestDoneNeedsReadyAndEveryCriterion(t *testing.T) {
 
 func TestConfirm(t *testing.T) {
 	a := assessment()
-	a.StartRound()
 	a.Read("MAESTRO_REVIEW: 1 | met | test: TestEmptyCart (cart_test.go)\n" +
 		"MAESTRO_REVIEW: 2 | met | screenshot: /pricing\n" +
 		"MAESTRO_REVIEW: 3 | met | none\n" +
@@ -168,7 +169,6 @@ func TestConfirm(t *testing.T) {
 	}
 
 	b := assessment()
-	b.StartRound()
 	b.Read("MAESTRO_REVIEW: 1 | met | test: Te\nMAESTRO_REVIEW: 2 | met | screenshot: /about\nMAESTRO_REVIEW: 4 | met | test: TestDocs")
 	b.Confirm(Evidence{VerifyOutput: "--- PASS: TestDocs (0.00s)"})
 	if b.Judged[0].Check != Missing || b.Judged[1].Check != NotChecked || b.Judged[3].Check != Found ||
@@ -177,8 +177,8 @@ func TestConfirm(t *testing.T) {
 	}
 }
 
-func TestHasAnswer(t *testing.T) {
-	if HasAnswer("MAESTRO_STATUS: done") || !HasAnswer("x\nMAESTRO_VERDICT: Ready\n") || !HasAnswer("MAESTRO_REVIEW: 1 | met | none") {
-		t.Fatal("HasAnswer")
+func TestHasReport(t *testing.T) {
+	if HasReport("MAESTRO_STATUS: done") || !HasReport("x\nMAESTRO_VERDICT: Ready\n") || !HasReport("MAESTRO_REVIEW: 1 | met | none") {
+		t.Fatal("HasReport")
 	}
 }

@@ -421,16 +421,3 @@ func TestABlockSaysWhenTheDiskIsNearlyFull(t *testing.T) {
 		t.Errorf("the disk is not mentioned:\n%s", post)
 	}
 }
-
-func TestWorkTheAgentDidNotCallDoneIsHandedOffAsADraft(t *testing.T) {
-	e := newEnv(t, todo(1))
-	c := &fakeChecks{status: CheckStatus{State: ChecksPassed}}
-	e.o.d.Checks = c
-	e.tick()
-	e.exit(Outcome{Kind: Published, Publish: &PublishRecord{IssueID: "id-1", Identifier: "GH-1", PRNumber: 7,
-		HeadSHA: "abc", ChecksDeadline: e.clock.Now().Add(30 * time.Minute), KeepDraft: true}})
-	e.tick()
-	if c.ready != 0 || lastState(e) != "Human Review" || len(e.o.awaiting) != 0 {
-		t.Fatalf("ready %d, state %s", c.ready, lastState(e))
-	}
-}

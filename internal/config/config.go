@@ -185,21 +185,17 @@ type Design struct {
 	Folder string
 }
 
-// Review is how the building agent judges its own work before it is
-// published (SPEC 13.7).
+// Review is how the building agent judges its own work (SPEC 13.7). The
+// agent does the judging in its own turns; the service only asks for it
+// in the rules and shows the report on the pull request.
 type Review struct {
-	// Enabled gives the agent a self-review turn after the checks pass.
-	// A ticket labelled review:off gets none.
+	// Enabled asks the agent for acceptance criteria and a
+	// self-assessment. A ticket labelled review:off is not asked.
 	Enabled bool
-	// MaxRounds is how many self-review turns one attempt may have.
-	MaxRounds int64
-	// Rubric is the operator's own questions, added to the self-review
-	// turn.
+	// Rubric is the operator's own questions for the agent to judge its
+	// work by.
 	Rubric string
 }
-
-// MaxReviewRounds is the highest review.max_rounds.
-const MaxReviewRounds = 5
 
 // MaxRubricBytes caps review.rubric.
 const MaxRubricBytes = 4000
@@ -995,12 +991,8 @@ func (b *builder) design(s *section) {
 func (b *builder) review(s *section) {
 	r := &b.cfg.Review
 	r.Enabled = s.boolean("enabled", true)
-	r.MaxRounds = s.integer("max_rounds", 2)
 	r.Rubric = strings.TrimSpace(s.str("rubric", ""))
 	b.strict(s)
-	if r.MaxRounds < 1 || r.MaxRounds > MaxReviewRounds {
-		b.fail("review.max_rounds", "must be between 1 and %d", MaxReviewRounds)
-	}
 	if len(r.Rubric) > MaxRubricBytes {
 		b.fail("review.rubric", "is longer than %d bytes", MaxRubricBytes)
 	}
