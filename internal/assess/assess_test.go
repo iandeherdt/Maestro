@@ -31,7 +31,7 @@ func TestParseCriteria(t *testing.T) {
 }
 
 func TestCleanCapsAndStrips(t *testing.T) {
-	got := Clean("  a‮b\x07  c\t\td  " + strings.Repeat("x", 300))
+	got := Clean("  a\u202eb\x07  c\t\td  " + strings.Repeat("x", 300))
 	if !strings.HasPrefix(got, "ab c d x") || len([]rune(got)) != maxText {
 		t.Fatalf("clean = %q (%d runes)", got, len([]rune(got)))
 	}
