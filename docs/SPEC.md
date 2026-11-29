@@ -238,6 +238,8 @@ In-memory record for an issue whose work has been pushed.
 - `pr_number` (integer)
 - `checks_deadline_ms` (monotonic)
 - `flags` (list of policy flags, Section 15.3)
+- `keep_draft` (boolean): the agent did not call its work done in its own judgement (Section
+  13.7); the pull request is not taken out of draft when its checks pass.
 
 #### 4.1.9 Budget Record
 
@@ -312,7 +314,7 @@ Markdown with OPTIONAL YAML front matter, parsed exactly as upstream Section 5.2
 ### 5.3 Front Matter Schema
 
 Top-level keys: `tracker`, `polling`, `workspace`, `hooks`, `agent`, `claude`, `sandbox`, `verify`,
-`screenshots`, `publish`, `policy`, `budget`, `worker`, `server`, and the list `conventions`
+`screenshots`, `design`, `review`, `publish`, `policy`, `budget`, `worker`, `server`, `traces`, and the list `conventions`
 (Section 23).
 
 Unknown top-level keys SHOULD be ignored with a warning. Unknown keys inside `sandbox`,
@@ -546,6 +548,17 @@ conventions, built from the same stream it reads for the turn: an AGENT span for
 issue identifier as `session.id`), an LLM span for each text or thinking block, and a TOOL span for
 each tool call with its input and result. Each value is cut at 32 KB. Sending MUST NOT block a
 turn: spans go to a bounded queue, and what does not fit or fails is dropped and logged once.
+
+#### 5.3.16 `review` (object)
+
+How the building agent judges its own work before it is published (Section 13.7). Unknown keys
+fail validation.
+
+- `enabled` (boolean): default `true`. A ticket labelled `review:off` gets no self-review either way.
+- `max_rounds` (integer): default `2`, from 1 to 5. Self-review turns in one attempt. They count
+  against `agent.max_turns` and the token budgets like any other turn.
+- `rubric` (string): default empty, at most 4000 bytes. The operator's own questions, added to
+  every self-review turn, such as "every new endpoint is in openapi.yaml".
 
 ### 5.4 Prompt Template Contract
 
@@ -810,7 +823,10 @@ After every turn that ends normally, the worker:
    - `continue` declared, or `no_changes` and `continue`: start a continuation turn if
      `turn_number < agent.max_turns`, else fail with `max_turns_exhausted`.
    - otherwise run the verify gate (Section 14).
-     - verify passes: go to `Publishing`.
+     - verify passes: when self-review is on for the ticket (Section 13.7), the agent's last
+       answer did not call the work ready with every criterion met, fewer than
+       `review.max_rounds` self-review turns ran and `turn_number < agent.max_turns`, start a
+       self-review turn. Otherwise go to `Publishing`.
      - verify fails: start a continuation turn with the verify output as feedback if
        `turn_number < agent.max_turns`, else end as `GateRejected`.
 
@@ -1911,7 +1927,8 @@ control and nothing in Section 18 relies on it.
 Sent with `--resume`. Contains only:
 
 - the turn number and `agent.max_turns`;
-- the reason for continuing: `declared continue`, `no changes yet`, or `verify failed`;
+- the reason for continuing: `declared continue`, `no changes yet`, `verify failed`, `check`,
+  `check limit`, `show` or `self-review` (Section 13.7);
 - for `verify failed`: the verify exit status and the last `verify.output_tail_bytes` of output, in
   a delimited data block.
 
@@ -1981,6 +1998,57 @@ rules.
 - At most 8 checks run in one attempt. After that, `check` gets a turn that says so and runs
   nothing.
 - A check does not change what publishing requires: after `done`, the verify gate runs again.
+
+### 13.7 Self-Review by the Building Agent
+
+The agent that builds the work also judges it, in the same session, before it is published. It
+judges against acceptance criteria it states itself, and proves each one by running the work.
+The service decides when the judgement happens and how often it can loop; it never lets the
+judgement replace a gate.
+
+- **Criteria.** With self-review on, the first-turn rules ask the agent to state the task's
+  acceptance criteria in its final message, one per line: `MAESTRO_CRITERIA: <text> | proof:
+  <kind>`, the kind being `test`, `screenshot`, `video` or `none`. Criteria the owner wrote on
+  the ticket, as a list under a heading `Acceptance criteria`, `Criteria` or `Definition of done`,
+  are taken first and marked as the owner's. Criteria from any turn are merged by their text and
+  never dropped; at most 12 are kept, each cleaned and cut to 200 characters.
+- **Proof.** The rules ask the agent to get the proof by running the work: a test that fails
+  without the change and passes with it; a picture taken with the sandbox's browser and opened
+  with its file reading tool; or the service's checks and pictures through `MAESTRO_STATUS: check`
+  (Section 13.6) for what cannot run in the sandbox.
+- **The turn.** When verify passes, the service sends a continuation turn with reason
+  `self-review`: the round and `review.max_rounds`, the criteria numbered in a delimited data
+  block, what the last round left open in the service's words, the operator's `review.rubric`,
+  the service's screenshots of the work (written as for a check, Section 13.6) and the end of the
+  verify output. The agent answers with one `MAESTRO_REVIEW: <n> | met|not met | <evidence>` line
+  per criterion, where the evidence is `test: <name>`, `file: <path>:<line>`, `screenshot:
+  <what it shows>`, `video: <what it shows>` or `none`; `MAESTRO_PROBLEM: <line>` for anything
+  else it found, at most 10; and `MAESTRO_VERDICT: ready` or `fixing`. With `fixing` it fixes
+  and commits in the same turn.
+- **Met.** A criterion counts as met only when the agent says so and cites evidence, unless its
+  proof is `none`, and the service did not find the evidence missing. Work is done in the agent's
+  judgement when the verdict is `ready`, there is at least one criterion, and every one is met.
+- **The loop.** After a self-review turn the decision of Section 7.4 applies as after any turn:
+  export, status, verify. The checks run again unless the agent called the work done and the
+  exported commit is the one that last passed. Another self-review turn follows while the work is
+  not done, rounds are left and turns are left. When rounds or turns run out, the work is
+  published as it is.
+- **Evidence check.** Before the pull request is opened, the service checks what it can against
+  its own diff and checks: a cited test name (3 characters or more) must appear in the lines the
+  change adds or in the verify output; a cited file must be a changed path; a cited screenshot
+  must match the caption of a screenshot the service took. Videos are not checked yet.
+- **The pull request.** It gets a section `Self-assessment (not verified)`: each criterion, met or
+  not met, its evidence and what the service found of it, the verdict and the other problems, all
+  agent and ticket text as inline code or fenced. When at least one criterion is not met after a
+  self-review ran, the review flags say so and the pull request is opened as a draft and stays a
+  draft when its checks pass (`KeepDraft` on the publish record); the ticket still moves to the
+  hand-off state, and the owner decides. An existing pull request keeps its draft state.
+- **Off.** `review.enabled: false` switches it off for the project, the label `review:off` for
+  one ticket. Without it, nothing of this section happens.
+
+Trust: the criteria, the answer and the evidence are written by the agent, or by the ticket's
+author, and are untrusted. They steer only the agent's own extra turns and what the pull request
+shows. They can keep a pull request a draft; they can never publish, skip or weaken a gate.
 
 ## 14. Verify Gate
 

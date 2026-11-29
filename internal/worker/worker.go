@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iandeherdt/Maestro/internal/assess"
 	"github.com/iandeherdt/Maestro/internal/config"
 	"github.com/iandeherdt/Maestro/internal/issue"
 	"github.com/iandeherdt/Maestro/internal/orchestrator"
@@ -99,6 +100,10 @@ type VerifyResult struct {
 	// are none, or fewer than asked for.
 	Screenshots    []Screenshot
 	ScreenshotNote string
+	// Assessment is the agent's own judgement of the work, attached by
+	// the worker before publishing (SPEC 13.7). Nil when self-review is
+	// off for the ticket.
+	Assessment *assess.Assessment
 }
 
 // Screenshot is one picture of the work. PNG was decoded and written again
@@ -141,6 +146,12 @@ type CurrentPictures interface {
 // a check the agent asked for where the agent can open them (SPEC 13.6).
 type CheckPictures interface {
 	GiveCheckPictures(ctx context.Context, ws workspace.Workspace, shots []Screenshot) ([]CurrentFile, string)
+}
+
+// HeadReporter is an optional part of the gates: the commit the last
+// export reported for a workspace.
+type HeadReporter interface {
+	ExportedHead(workspaceKey string) string
 }
 
 // ShowSetter is an optional part of the gates: what the agent asked the
@@ -417,6 +428,14 @@ func (w *Worker) run(ctx context.Context, a orchestrator.Attempt, sink orchestra
 	talked := sessionID != ""
 	sessionReset := false
 	var lastVerify *prompt.Verify
+	// The agent judges its own work before it is published (SPEC 13.7).
+	review := selfReviewFor(cfg, is)
+	var judged *assess.Assessment
+	if review {
+		judged = &assess.Assessment{Criteria: assess.TicketCriteria(is.Description)}
+	}
+	var passed *VerifyResult // the last checks that passed, and their commit
+	passedHead := ""
 	verified := false     // the check ran once this attempt
 	checks := 0           // checks the agent asked for
 	showDeclared := false // the agent said what the pictures show
@@ -431,7 +450,7 @@ func (w *Worker) run(ctx context.Context, a orchestrator.Attempt, sink orchestra
 				Issue: is, Attempt: a.Number, RetryKind: a.RetryKind, Feedback: feedback,
 				WorkerName: cfg.Worker.Name, RepoName: cfg.Workspace.Repo,
 				BaseBranch: cfg.Workspace.BaseBranch, Branch: ws.Branch,
-				Pictures: pics, PictureNote: picNote,
+				Pictures: pics, PictureNote: picNote, SelfReview: review,
 			})
 		}
 		var text string
@@ -502,6 +521,15 @@ func (w *Worker) run(ctx context.Context, a orchestrator.Attempt, sink orchestra
 		}
 		if showRE.MatchString(res.ResultText) {
 			showDeclared = true
+		}
+		if judged != nil {
+			// Criteria are only ever added, whatever turn states them,
+			// and before the answer that numbers them is read.
+			judged.Criteria = assess.Merge(judged.Criteria, assess.ParseCriteria(res.ResultText))
+			if judged.Rounds > 0 && assess.HasAnswer(res.ResultText) {
+				judged.Read(res.ResultText)
+				sink.Event(orchestrator.Event{Kind: "notification", Message: roundSummary(judged)})
+			}
 		}
 
 		status := DeclaredStatus(res.ResultText)
@@ -582,12 +610,25 @@ func (w *Worker) run(ctx context.Context, a orchestrator.Attempt, sink orchestra
 			continue
 		}
 
-		phase(orchestrator.Verifying)
-		v, err := w.Gates.Verify(ctx, ws)
-		if err != nil {
-			return failed(VerifyError, err)
+		// After a self-review that changed nothing and called the work
+		// ready, the checks of the same commit are not run again.
+		var v VerifyResult
+		head := ""
+		if hr, ok := w.Gates.(HeadReporter); ok {
+			head = hr.ExportedHead(ws.Key)
+		}
+		if passed != nil && head != "" && head == passedHead && judged != nil && judged.Done() {
+			v = *passed
+		} else {
+			phase(orchestrator.Verifying)
+			if v, err = w.Gates.Verify(ctx, ws); err != nil {
+				return failed(VerifyError, err)
+			}
 		}
 		verified = true
+		if v.Passed {
+			passed, passedHead = &v, head
+		}
 		if !v.Passed {
 			if turn >= maxTurns {
 				return orchestrator.Outcome{Kind: orchestrator.Rejected, Category: VerifyFailed,
@@ -596,6 +637,42 @@ func (w *Worker) run(ctx context.Context, a orchestrator.Attempt, sink orchestra
 			reason = prompt.ReasonVerifyFailed
 			lastVerify = &prompt.Verify{ExitStatus: v.ExitStatus, OutputTail: v.OutputTail}
 			continue
+		}
+
+		if judged != nil {
+			// The checks passed. Unless the agent's last answer called the
+			// work ready with every criterion met, it judges the work
+			// again, as long as rounds and turns are left.
+			if !judged.Done() && judged.Rounds < int(cfg.Review.MaxRounds) && turn < maxTurns {
+				gaps := []string(nil)
+				if judged.Rounds > 0 {
+					gaps = judged.Gaps()
+					if judged.Verdict == "" {
+						gaps = append(gaps, "the last answer had no MAESTRO_VERDICT line")
+					}
+				}
+				judged.StartRound()
+				lastVerify = &prompt.Verify{ExitStatus: v.ExitStatus, OutputTail: v.OutputTail, Passed: true, PictureNote: v.ScreenshotNote,
+					Review: &prompt.SelfReview{Round: judged.Rounds, MaxRounds: int(cfg.Review.MaxRounds),
+						Criteria: judged.Criteria, Gaps: gaps, Rubric: cfg.Review.Rubric}}
+				if cp, ok := w.Gates.(CheckPictures); ok && len(v.Screenshots) > 0 {
+					files, note := cp.GiveCheckPictures(ctx, ws, v.Screenshots)
+					for _, f := range files {
+						lastVerify.Pictures = append(lastVerify.Pictures, prompt.DesignPicture{Caption: f.Caption, Path: f.Path})
+					}
+					if note != "" {
+						lastVerify.PictureNote = note
+					}
+				}
+				sink.Event(orchestrator.Event{Kind: "notification",
+					Message: fmt.Sprintf("The checks passed. The agent judges its own work against its criteria (round %d of %d).", judged.Rounds, cfg.Review.MaxRounds)})
+				reason = prompt.ReasonSelfReview
+				continue
+			}
+			if judged.Rounds == 0 {
+				judged.Skipped = "no turns were left for it"
+			}
+			v.Assessment = judged
 		}
 
 		phase(orchestrator.Publishing)
@@ -867,6 +944,30 @@ func modelFor(cfg *config.Config, is issue.Issue, planning bool, sink orchestrat
 		sink.Event(orchestrator.Event{Kind: "model", Message: "model " + model})
 	}
 	return model
+}
+
+// selfReviewFor reports whether the agent judges its own work on this
+// ticket: switched on, and the ticket not labelled review:off.
+func selfReviewFor(cfg *config.Config, is issue.Issue) bool {
+	if !cfg.Review.Enabled || cfg.Review.MaxRounds < 1 {
+		return false
+	}
+	for _, l := range is.Labels {
+		if config.Normalize(l) == config.ReviewOffLabel {
+			return false
+		}
+	}
+	return true
+}
+
+// roundSummary says in the service's words how a self-review round ended.
+func roundSummary(a *assess.Assessment) string {
+	verdict := a.Verdict
+	if verdict == "" {
+		verdict = "none"
+	}
+	return fmt.Sprintf("Self-review round %d: %d of %d criteria met, %d other problems named, verdict %s.",
+		a.Rounds, len(a.Criteria)-a.Unmet(), len(a.Criteria), len(a.Problems), verdict)
 }
 
 func stillWanted(cfg *config.Config, is issue.Issue) bool {

@@ -36,6 +36,7 @@ type Config struct {
 	Verify      Verify
 	Screenshots Screenshots
 	Design      Design
+	Review      Review
 	Unity       Unity
 	Publish     Publish
 	Policy      Policy
@@ -183,6 +184,28 @@ type Design struct {
 	// a folder of its own below it, named after the issue.
 	Folder string
 }
+
+// Review is how the building agent judges its own work before it is
+// published (SPEC 13.7).
+type Review struct {
+	// Enabled gives the agent a self-review turn after the checks pass.
+	// A ticket labelled review:off gets none.
+	Enabled bool
+	// MaxRounds is how many self-review turns one attempt may have.
+	MaxRounds int64
+	// Rubric is the operator's own questions, added to the self-review
+	// turn.
+	Rubric string
+}
+
+// MaxReviewRounds is the highest review.max_rounds.
+const MaxReviewRounds = 5
+
+// MaxRubricBytes caps review.rubric.
+const MaxRubricBytes = 4000
+
+// ReviewOffLabel switches the self-review off for one ticket.
+const ReviewOffLabel = "review:off"
 
 // DesignKinds are the values design.kind accepts.
 var DesignKinds = []string{"auto", "web", "game"}
@@ -333,6 +356,7 @@ func Build(def *workflow.Definition, opt Options) (*Config, error) {
 	b.verify(root.sub("verify"))
 	b.screenshots(root.sub("screenshots"))
 	b.design(root.sub("design"))
+	b.review(root.sub("review"))
 	b.publish(root.sub("publish"))
 	b.policy(root.sub("policy"))
 	b.budget(root.sub("budget"))
@@ -965,6 +989,20 @@ func (b *builder) design(s *section) {
 	}
 	if !designFolderRE.MatchString(d.Folder) || d.Folder != path.Clean(d.Folder) || strings.Contains(d.Folder, "..") {
 		b.fail("design.folder", "%q is not a folder in the repository, written like design or docs/design", d.Folder)
+	}
+}
+
+func (b *builder) review(s *section) {
+	r := &b.cfg.Review
+	r.Enabled = s.boolean("enabled", true)
+	r.MaxRounds = s.integer("max_rounds", 2)
+	r.Rubric = strings.TrimSpace(s.str("rubric", ""))
+	b.strict(s)
+	if r.MaxRounds < 1 || r.MaxRounds > MaxReviewRounds {
+		b.fail("review.max_rounds", "must be between 1 and %d", MaxReviewRounds)
+	}
+	if len(r.Rubric) > MaxRubricBytes {
+		b.fail("review.rubric", "is longer than %d bytes", MaxRubricBytes)
 	}
 }
 

@@ -102,6 +102,10 @@ type PublishRecord struct {
 	// ChecksDeadline is when waiting for checks gives up.
 	ChecksDeadline time.Time
 	Flags          []string
+	// KeepDraft is true when the agent did not call its work done in its
+	// own judgement (SPEC 13.7): the pull request is not taken out of
+	// draft when its checks pass.
+	KeepDraft bool
 }
 
 // Attempt is what a worker is asked to run.

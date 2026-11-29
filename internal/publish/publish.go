@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iandeherdt/Maestro/internal/assess"
 	"github.com/iandeherdt/Maestro/internal/config"
 	"github.com/iandeherdt/Maestro/internal/issue"
 	"github.com/iandeherdt/Maestro/internal/mirror"
@@ -125,6 +126,27 @@ func (p *Publisher) Publish(ctx context.Context, is issue.Issue, ws workspace.Wo
 		flags = append(flags, flagLine{f.Rule, f.Path, f.Detail})
 		flagText = append(flagText, f.String())
 	}
+	// The agent's judgement of its own work (SPEC 13.7): the evidence it
+	// cites is checked against the service's own diff and checks, and work
+	// it does not call done stays a draft.
+	keepDraft := false
+	if a := v.Assessment; a != nil {
+		ev := assess.Evidence{VerifyOutput: v.OutputTail}
+		for _, c := range diff.Changes {
+			ev.Paths = append(ev.Paths, c.Path)
+			ev.Added = append(ev.Added, c.Added...)
+		}
+		for _, s := range v.Screenshots {
+			ev.Shots = append(ev.Shots, s.Caption)
+		}
+		a.Confirm(ev)
+		if n := a.Unmet(); a.Rounds > 0 && n > 0 {
+			keepDraft = true
+			detail := fmt.Sprintf("%d of %d acceptance criteria do not count as met in the agent's own judgement, so this stays a draft", n, len(a.Criteria))
+			flags = append(flags, flagLine{rule: "Self-review", detail: detail})
+			flagText = append(flagText, "Self-review "+detail)
+		}
+	}
 	closes := ""
 	if cfg.Tracker.Kind == "github" && strings.HasPrefix(is.Identifier, "GH-") {
 		if n, err := strconv.Atoi(strings.TrimPrefix(is.Identifier, "GH-")); err == nil && n > 0 {
@@ -142,7 +164,7 @@ func (p *Publisher) Publish(ctx context.Context, is issue.Issue, ws workspace.Wo
 		closes = "Ticket: [" + is.Identifier + "](" + is.URL + ")"
 	}
 	proof := Proof{VerifyCommand: cfg.Verify.Command, VerifyStatus: v.ExitStatus, Worker: cfg.Worker.Name,
-		Commits: len(imp.Commits), Files: len(diff.Changes), ScreenshotNote: v.ScreenshotNote}
+		Commits: len(imp.Commits), Files: len(diff.Changes), ScreenshotNote: v.ScreenshotNote, Assessment: v.Assessment}
 	if len(v.Screenshots) > 0 {
 		// Pictures are an extra. A pull request without them is better
 		// than no pull request.
@@ -152,13 +174,14 @@ func (p *Publisher) Publish(ctx context.Context, is issue.Issue, ws workspace.Wo
 	}
 	text := body(closes, flags, proof, "")
 	number, err := h.upsert(ctx, ws.Branch, cfg.Workspace.BaseBranch, title(is.Identifier, is.Title), text,
-		cfg.Publish.DraftUntilGreen)
+		cfg.Publish.DraftUntilGreen || keepDraft)
 	if err != nil {
 		return nil, nil, fmt.Errorf("pull request: %w", err)
 	}
 	return &orchestrator.PublishRecord{
 		IssueID: is.ID, Identifier: is.Identifier, Branch: ws.Branch, HeadSHA: imp.Head, PRNumber: number,
 		ChecksDeadline: p.now().Add(time.Duration(cfg.Publish.ChecksTimeoutMS) * time.Millisecond), Flags: flagText,
+		KeepDraft: keepDraft,
 	}, nil, nil
 }
 
