@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iandeherdt/Maestro/internal/assess"
 	"github.com/iandeherdt/Maestro/internal/config"
 	"github.com/iandeherdt/Maestro/internal/issue"
 	"github.com/iandeherdt/Maestro/internal/mirror"
@@ -125,6 +126,20 @@ func (p *Publisher) Publish(ctx context.Context, is issue.Issue, ws workspace.Wo
 		flags = append(flags, flagLine{f.Rule, f.Path, f.Detail})
 		flagText = append(flagText, f.String())
 	}
+	// The agent's report on its own work (SPEC 13.7) is shown as it is;
+	// the evidence it cites is looked up in the service's own diff and
+	// checks, for the reader. Nothing here depends on it.
+	if a := v.Assessment; a != nil {
+		ev := assess.Evidence{VerifyOutput: v.OutputTail}
+		for _, c := range diff.Changes {
+			ev.Paths = append(ev.Paths, c.Path)
+			ev.Added = append(ev.Added, c.Added...)
+		}
+		for _, s := range v.Screenshots {
+			ev.Shots = append(ev.Shots, s.Caption)
+		}
+		a.Confirm(ev)
+	}
 	closes := ""
 	if cfg.Tracker.Kind == "github" && strings.HasPrefix(is.Identifier, "GH-") {
 		if n, err := strconv.Atoi(strings.TrimPrefix(is.Identifier, "GH-")); err == nil && n > 0 {
@@ -142,7 +157,7 @@ func (p *Publisher) Publish(ctx context.Context, is issue.Issue, ws workspace.Wo
 		closes = "Ticket: [" + is.Identifier + "](" + is.URL + ")"
 	}
 	proof := Proof{VerifyCommand: cfg.Verify.Command, VerifyStatus: v.ExitStatus, Worker: cfg.Worker.Name,
-		Commits: len(imp.Commits), Files: len(diff.Changes), ScreenshotNote: v.ScreenshotNote}
+		Commits: len(imp.Commits), Files: len(diff.Changes), ScreenshotNote: v.ScreenshotNote, Assessment: v.Assessment}
 	if len(v.Screenshots) > 0 {
 		// Pictures are an extra. A pull request without them is better
 		// than no pull request.

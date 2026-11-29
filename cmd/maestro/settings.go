@@ -75,6 +75,8 @@ var everydaySettings = []setting{
 		func(c *config.Config) string { return c.Claude.PlanningModel }},
 	{"claude.web_search", onOff, "whether the agent may search the web; the search runs on Anthropic's side",
 		func(c *config.Config) string { return strconv.FormatBool(c.Claude.WebSearch) }},
+	{"review.enabled", onOff, "whether the agent is asked to judge its own work against acceptance criteria and report it on the pull request",
+		func(c *config.Config) string { return strconv.FormatBool(c.Review.Enabled) }},
 	{"publish.checks_timeout_ms", whole, "milliseconds to wait for a pull request's checks before the ticket is blocked",
 		func(c *config.Config) string { return strconv.FormatInt(c.Publish.ChecksTimeoutMS, 10) }},
 	{"polling.interval_ms", whole, "milliseconds between two looks at the board",

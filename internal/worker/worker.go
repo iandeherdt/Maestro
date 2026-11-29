@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iandeherdt/Maestro/internal/assess"
 	"github.com/iandeherdt/Maestro/internal/config"
 	"github.com/iandeherdt/Maestro/internal/issue"
 	"github.com/iandeherdt/Maestro/internal/orchestrator"
@@ -99,6 +100,10 @@ type VerifyResult struct {
 	// are none, or fewer than asked for.
 	Screenshots    []Screenshot
 	ScreenshotNote string
+	// Assessment is the agent's own judgement of the work, attached by
+	// the worker before publishing (SPEC 13.7). Nil when self-review is
+	// off for the ticket.
+	Assessment *assess.Assessment
 }
 
 // Screenshot is one picture of the work. PNG was decoded and written again
@@ -417,6 +422,16 @@ func (w *Worker) run(ctx context.Context, a orchestrator.Attempt, sink orchestra
 	talked := sessionID != ""
 	sessionReset := false
 	var lastVerify *prompt.Verify
+	// The agent is asked to judge its own work and report it (SPEC 13.7).
+	review := selfReviewFor(cfg, is)
+	var judged *assess.Assessment
+	if review {
+		judged = &assess.Assessment{Criteria: assess.TicketCriteria(is.Description)}
+	}
+	var ownerCriteria []assess.Criterion
+	if judged != nil {
+		ownerCriteria = judged.Criteria
+	}
 	verified := false     // the check ran once this attempt
 	checks := 0           // checks the agent asked for
 	showDeclared := false // the agent said what the pictures show
@@ -431,7 +446,8 @@ func (w *Worker) run(ctx context.Context, a orchestrator.Attempt, sink orchestra
 				Issue: is, Attempt: a.Number, RetryKind: a.RetryKind, Feedback: feedback,
 				WorkerName: cfg.Worker.Name, RepoName: cfg.Workspace.Repo,
 				BaseBranch: cfg.Workspace.BaseBranch, Branch: ws.Branch,
-				Pictures: pics, PictureNote: picNote,
+				Pictures: pics, PictureNote: picNote, SelfReview: review,
+				Criteria: ownerCriteria, Rubric: cfg.Review.Rubric,
 			})
 		}
 		var text string
@@ -502,6 +518,16 @@ func (w *Worker) run(ctx context.Context, a orchestrator.Attempt, sink orchestra
 		}
 		if showRE.MatchString(res.ResultText) {
 			showDeclared = true
+		}
+		if judged != nil {
+			// The agent judges its own work in its own turns (SPEC 13.7).
+			// Criteria are only ever added, whatever turn states them,
+			// and before the report that numbers them is read.
+			judged.Criteria = assess.Merge(judged.Criteria, assess.ParseCriteria(res.ResultText))
+			if assess.HasReport(res.ResultText) {
+				judged.Read(res.ResultText)
+				sink.Event(orchestrator.Event{Kind: "notification", Message: reportSummary(judged)})
+			}
 		}
 
 		status := DeclaredStatus(res.ResultText)
@@ -596,6 +622,12 @@ func (w *Worker) run(ctx context.Context, a orchestrator.Attempt, sink orchestra
 			reason = prompt.ReasonVerifyFailed
 			lastVerify = &prompt.Verify{ExitStatus: v.ExitStatus, OutputTail: v.OutputTail}
 			continue
+		}
+
+		if judged != nil {
+			// What the agent judged of its own work goes on the pull
+			// request as its report; the service does not act on it.
+			v.Assessment = judged
 		}
 
 		phase(orchestrator.Publishing)
@@ -867,6 +899,30 @@ func modelFor(cfg *config.Config, is issue.Issue, planning bool, sink orchestrat
 		sink.Event(orchestrator.Event{Kind: "model", Message: "model " + model})
 	}
 	return model
+}
+
+// selfReviewFor reports whether the agent is asked to judge its own work
+// on this ticket: switched on, and the ticket not labelled review:off.
+func selfReviewFor(cfg *config.Config, is issue.Issue) bool {
+	if !cfg.Review.Enabled {
+		return false
+	}
+	for _, l := range is.Labels {
+		if config.Normalize(l) == config.ReviewOffLabel {
+			return false
+		}
+	}
+	return true
+}
+
+// reportSummary says in the service's words what the agent reported.
+func reportSummary(a *assess.Assessment) string {
+	verdict := a.Verdict
+	if verdict == "" {
+		verdict = "none"
+	}
+	return fmt.Sprintf("The agent judged its own work: %d of %d criteria met, %d open problems named, verdict %s.",
+		len(a.Criteria)-a.Unmet(), len(a.Criteria), len(a.Problems), verdict)
 }
 
 func stillWanted(cfg *config.Config, is issue.Issue) bool {

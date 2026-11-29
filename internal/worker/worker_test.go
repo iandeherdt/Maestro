@@ -42,6 +42,7 @@ type fakes struct {
 	designs   []string // workspace key and folder of each design publish
 	reject    *Rejection
 	pubErr    error
+	published VerifyResult  // what the last publish was given
 	hang      chan struct{} // when set, RunTurn blocks until ctx ends
 }
 
@@ -87,8 +88,9 @@ func (f *fakes) Verify(context.Context, workspace.Workspace) (VerifyResult, erro
 	return VerifyResult{ExitStatus: 1, OutputTail: "FAIL TestLogin"}, nil
 }
 
-func (f *fakes) Publish(_ context.Context, is issue.Issue, ws workspace.Workspace, _ VerifyResult) (*orchestrator.PublishRecord, *Rejection, error) {
+func (f *fakes) Publish(_ context.Context, is issue.Issue, ws workspace.Workspace, v VerifyResult) (*orchestrator.PublishRecord, *Rejection, error) {
 	f.publishes++
+	f.published = v
 	if f.pubErr != nil {
 		return nil, nil, f.pubErr
 	}

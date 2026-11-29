@@ -36,6 +36,7 @@ type Config struct {
 	Verify      Verify
 	Screenshots Screenshots
 	Design      Design
+	Review      Review
 	Unity       Unity
 	Publish     Publish
 	Policy      Policy
@@ -183,6 +184,24 @@ type Design struct {
 	// a folder of its own below it, named after the issue.
 	Folder string
 }
+
+// Review is how the building agent judges its own work (SPEC 13.7). The
+// agent does the judging in its own turns; the service only asks for it
+// in the rules and shows the report on the pull request.
+type Review struct {
+	// Enabled asks the agent for acceptance criteria and a
+	// self-assessment. A ticket labelled review:off is not asked.
+	Enabled bool
+	// Rubric is the operator's own questions for the agent to judge its
+	// work by.
+	Rubric string
+}
+
+// MaxRubricBytes caps review.rubric.
+const MaxRubricBytes = 4000
+
+// ReviewOffLabel switches the self-review off for one ticket.
+const ReviewOffLabel = "review:off"
 
 // DesignKinds are the values design.kind accepts.
 var DesignKinds = []string{"auto", "web", "game"}
@@ -333,6 +352,7 @@ func Build(def *workflow.Definition, opt Options) (*Config, error) {
 	b.verify(root.sub("verify"))
 	b.screenshots(root.sub("screenshots"))
 	b.design(root.sub("design"))
+	b.review(root.sub("review"))
 	b.publish(root.sub("publish"))
 	b.policy(root.sub("policy"))
 	b.budget(root.sub("budget"))
@@ -965,6 +985,16 @@ func (b *builder) design(s *section) {
 	}
 	if !designFolderRE.MatchString(d.Folder) || d.Folder != path.Clean(d.Folder) || strings.Contains(d.Folder, "..") {
 		b.fail("design.folder", "%q is not a folder in the repository, written like design or docs/design", d.Folder)
+	}
+}
+
+func (b *builder) review(s *section) {
+	r := &b.cfg.Review
+	r.Enabled = s.boolean("enabled", true)
+	r.Rubric = strings.TrimSpace(s.str("rubric", ""))
+	b.strict(s)
+	if len(r.Rubric) > MaxRubricBytes {
+		b.fail("review.rubric", "is longer than %d bytes", MaxRubricBytes)
 	}
 }
 

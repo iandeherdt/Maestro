@@ -312,7 +312,7 @@ Markdown with OPTIONAL YAML front matter, parsed exactly as upstream Section 5.2
 ### 5.3 Front Matter Schema
 
 Top-level keys: `tracker`, `polling`, `workspace`, `hooks`, `agent`, `claude`, `sandbox`, `verify`,
-`screenshots`, `publish`, `policy`, `budget`, `worker`, `server`, and the list `conventions`
+`screenshots`, `design`, `review`, `publish`, `policy`, `budget`, `worker`, `server`, `traces`, and the list `conventions`
 (Section 23).
 
 Unknown top-level keys SHOULD be ignored with a warning. Unknown keys inside `sandbox`,
@@ -546,6 +546,15 @@ conventions, built from the same stream it reads for the turn: an AGENT span for
 issue identifier as `session.id`), an LLM span for each text or thinking block, and a TOOL span for
 each tool call with its input and result. Each value is cut at 32 KB. Sending MUST NOT block a
 turn: spans go to a bounded queue, and what does not fit or fails is dropped and logged once.
+
+#### 5.3.16 `review` (object)
+
+Whether the building agent is asked to judge its own work and report it (Section 13.7). Unknown
+keys fail validation.
+
+- `enabled` (boolean): default `true`. A ticket labelled `review:off` is not asked either way.
+- `rubric` (string): default empty, at most 4000 bytes. The operator's own questions for the
+  agent to judge its work by, added to its rules, such as "every new endpoint is in openapi.yaml".
 
 ### 5.4 Prompt Template Contract
 
@@ -1911,7 +1920,8 @@ control and nothing in Section 18 relies on it.
 Sent with `--resume`. Contains only:
 
 - the turn number and `agent.max_turns`;
-- the reason for continuing: `declared continue`, `no changes yet`, or `verify failed`;
+- the reason for continuing: `declared continue`, `no changes yet`, `verify failed`, `check`,
+  `check limit` or `show`;
 - for `verify failed`: the verify exit status and the last `verify.output_tail_bytes` of output, in
   a delimited data block.
 
@@ -1981,6 +1991,46 @@ rules.
 - At most 8 checks run in one attempt. After that, `check` gets a turn that says so and runs
   nothing.
 - A check does not change what publishing requires: after `done`, the verify gate runs again.
+
+### 13.7 Self-Review by the Building Agent
+
+The agent that builds the work judges it itself, in its own turns, before it says it is done. The
+service is an orchestrator here, not a judge: it asks for the judgement in the rules, gives the
+agent the means to get proof, reads the report and shows it on the pull request. It adds no turn,
+runs no loop and holds nothing back because of the report. The gates of Sections 14 and 15 are
+unchanged and are the only ones.
+
+- **The rules.** With self-review on, the first-turn prompt adds rules after the preamble: decide
+  the task's acceptance criteria before writing code; prove each by running the work (a test that
+  fails without the change and passes with it; a picture taken with the sandbox's browser and
+  opened; the service's checks and pictures through `MAESTRO_STATUS: check`, Section 13.6, for
+  what cannot run in the sandbox); before `done`, read the whole change as a reviewer, check each
+  criterion against its proof, look for what the criteria miss, and fix what falls short. The
+  operator's `review.rubric` is added to these rules.
+- **Owner's criteria.** A list under a heading `Acceptance criteria`, `Criteria` or `Definition of
+  done` in the ticket's description is given to the agent as an `OWNER_CRITERIA` data block, and
+  numbered first in its report.
+- **The report.** In its final message the agent states the criteria it adds,
+  `MAESTRO_CRITERIA: <text> | proof: test|screenshot|video|none`; one `MAESTRO_REVIEW: <n> |
+  met|not met | <evidence>` line per criterion, the evidence being `test: <name>`, `file:
+  <path>:<line>`, `screenshot: <what it shows>`, `video: <what it shows>` or `none`;
+  `MAESTRO_PROBLEM: <line>` for what it knows and did not fix, at most 10; and `MAESTRO_VERDICT:
+  ready` or `fixing`. Criteria from any turn are merged by their text and never dropped, at most
+  12, each cleaned and cut to 200 characters. The latest report replaces earlier ones.
+- **Met.** In the report shown, a criterion counts as met when the agent says so and cites
+  evidence, unless its proof is `none`, and the evidence was not found missing.
+- **Evidence.** Before the pull request is written, the service looks up what it can, for the
+  reader: a cited test name (3 characters or more) in the lines the change adds or in the verify
+  output; a cited file among the changed paths; a cited screenshot among the captions of the
+  screenshots the service took. Videos are not looked up.
+- **The pull request.** A section `Self-assessment (not verified)`: each criterion, met or not
+  met, its evidence and what the service found of it, the verdict and the open problems, all agent
+  and ticket text as inline code or fenced. Without a report it says so and lists the owner's
+  criteria. The report does not change the draft state, the review flags or the hand-off.
+- **Off.** `review.enabled: false` for the project, the label `review:off` for one ticket.
+
+Trust: the report is written by the agent, and the criteria partly by the ticket's author. Both are
+untrusted and are only shown.
 
 ## 14. Verify Gate
 

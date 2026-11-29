@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/iandeherdt/Maestro/internal/assess"
 	"github.com/iandeherdt/Maestro/internal/tracker"
 )
 
@@ -54,6 +55,9 @@ type Proof struct {
 	// Screenshots the service took, and what it has to say about them.
 	Screenshots    []shotLink
 	ScreenshotNote string
+	// Assessment is the agent's report on its own work, with what the
+	// service found of its evidence. Nil when self-review is off.
+	Assessment *assess.Assessment
 }
 
 // body builds the pull request description from a fixed template. Nothing
@@ -101,6 +105,10 @@ func body(closes string, flags []flagLine, p Proof, summary string) string {
 			b.WriteString(p.ScreenshotNote + "\n")
 		}
 	}
+	if p.Assessment != nil {
+		b.WriteString("\n## Self-assessment (not verified)\n\n")
+		assessment(&b, p.Assessment)
+	}
 	if strings.TrimSpace(summary) != "" {
 		b.WriteString("\n## Agent's summary (not verified)\n\n" + tracker.Fence(summary) + "\n")
 	}
@@ -113,3 +121,67 @@ func indent(s string) string {
 }
 
 type flagLine struct{ rule, path, detail string }
+
+// assessment writes the agent's judgement of its own work. The criteria,
+// the evidence and the problems are the agent's or the ticket's text and
+// appear only as inline code or fenced; the rest is the service's.
+func assessment(b *strings.Builder, a *assess.Assessment) {
+	if !a.Reported {
+		b.WriteString("The agent did not report a judgement of its own work.\n")
+		if len(a.Criteria) > 0 {
+			b.WriteString("\nThe ticket's acceptance criteria:\n\n")
+			for _, c := range a.Criteria {
+				b.WriteString("- " + code(c.Text) + "\n")
+			}
+		}
+		return
+	}
+	b.WriteString("The agent judged its own work against these acceptance criteria before it finished. " +
+		"Next to the evidence it cites is what the service found of it in the change and the checks' output. " +
+		"It is the agent's own judgement: a guide to the change, not proof.\n\n")
+	if len(a.Criteria) == 0 {
+		b.WriteString("The agent stated no acceptance criteria.\n")
+	}
+	for i, c := range a.Criteria {
+		gap := a.Gap(i)
+		word := "Met"
+		if gap != "" {
+			word = "Not met"
+		}
+		b.WriteString("- **" + word + "** " + code(c.Text))
+		if c.FromTicket {
+			b.WriteString(" (from the ticket)")
+		}
+		if i < len(a.Judged) && a.Judged[i].Kind != "" {
+			j := a.Judged[i]
+			ev := j.Kind
+			if j.Value != "" {
+				ev += ": " + j.Value
+			}
+			b.WriteString(", evidence " + code(ev))
+			if j.Note != "" {
+				b.WriteString(": " + j.Note)
+			}
+		}
+		if gap != "" {
+			b.WriteString(". " + upper(gap))
+		}
+		b.WriteString(".\n")
+	}
+	switch a.Verdict {
+	case "":
+		b.WriteString("\nThe agent's last answer gave no verdict.\n")
+	default:
+		b.WriteString("\nThe agent's last verdict: " + code(a.Verdict) + ".\n")
+	}
+	if len(a.Problems) > 0 {
+		b.WriteString("\nOther problems the agent named in its last round:\n\n" + tracker.Fence(strings.Join(a.Problems, "\n")) + "\n")
+	}
+}
+
+func upper(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
