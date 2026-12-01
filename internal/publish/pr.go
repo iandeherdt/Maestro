@@ -174,6 +174,11 @@ func assessment(b *strings.Builder, a *assess.Assessment) {
 	default:
 		b.WriteString("\nThe agent's last verdict: " + code(a.Verdict) + ".\n")
 	}
+	if a.Mismatched() {
+		fmt.Fprintf(b, "\nThe agent's report numbers %d criteria, more than the %d stated here, so which judgement is about which criterion "+
+			"cannot be told and none is shown. It may have counted criteria from the ticket that the service did not read as such.\n",
+			a.Numbered, len(a.Criteria))
+	}
 	if a.Unjudged() {
 		b.WriteString("\nThe agent gave this verdict without a judgement for any of the criteria, " +
 			"so it does not rest on them. Read the change itself.\n")
