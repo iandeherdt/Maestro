@@ -2016,7 +2016,10 @@ unchanged and are the only ones.
   <path>:<line>`, `screenshot: <what it shows>`, `video: <what it shows>` or `none`;
   `MAESTRO_PROBLEM: <line>` for what it knows and did not fix, at most 10; and `MAESTRO_VERDICT:
   ready` or `fixing`. Criteria from any turn are merged by their text and never dropped, at most
-  12, each cleaned and cut to 200 characters. The latest report replaces earlier ones.
+  12, each cleaned and cut to 200 characters. A line may be dressed as Markdown (a list item, a
+  quote, inline code or bold around the keyword); the met or not met may carry marks. A report with
+  `MAESTRO_REVIEW` lines replaces the earlier judgements; one without them, such as a last turn that
+  only repeats the verdict, keeps them and updates the verdict.
 - **Met.** In the report shown, a criterion counts as met when the agent says so and cites
   evidence, unless its proof is `none`, and the evidence was not found missing.
 - **Evidence.** Before the pull request is written, the service looks up what it can, for the
@@ -2026,7 +2029,8 @@ unchanged and are the only ones.
 - **The pull request.** A section `Self-assessment (not verified)`: each criterion, met or not
   met, its evidence and what the service found of it, the verdict and the open problems, all agent
   and ticket text as inline code or fenced. Without a report it says so and lists the owner's
-  criteria. The report does not change the draft state, the review flags or the hand-off.
+  criteria. A verdict given without a judgement for any criterion is said to rest on none
+  of them. The report does not change the draft state, the review flags or the hand-off.
 - **Off.** `review.enabled: false` for the project, the label `review:off` for one ticket.
 
 Trust: the report is written by the agent, and the criteria partly by the ticket's author. Both are

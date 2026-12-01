@@ -921,8 +921,12 @@ func reportSummary(a *assess.Assessment) string {
 	if verdict == "" {
 		verdict = "none"
 	}
-	return fmt.Sprintf("The agent judged its own work: %d of %d criteria met, %d open problems named, verdict %s.",
+	msg := fmt.Sprintf("The agent judged its own work: %d of %d criteria met, %d open problems named, verdict %s.",
 		len(a.Criteria)-a.Unmet(), len(a.Criteria), len(a.Problems), verdict)
+	if a.Unjudged() {
+		msg += " It judged none of the criteria."
+	}
+	return msg
 }
 
 func stillWanted(cfg *config.Config, is issue.Issue) bool {

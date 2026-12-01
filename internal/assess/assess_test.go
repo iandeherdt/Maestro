@@ -182,3 +182,81 @@ func TestHasReport(t *testing.T) {
 		t.Fatal("HasReport")
 	}
 }
+
+// The case from a Unity ticket: the agent stated its criteria and judged
+// every one, then a short last turn (after the checks, or after the
+// question about the screenshots) repeated only the verdict. The pull
+// request showed every criterion "Not met. No judgement was given" next
+// to a ready verdict.
+func TestAVerdictOnlyTurnKeepsTheEarlierJudgements(t *testing.T) {
+	a := &Assessment{}
+	report := "MAESTRO_CRITERIA: HandPose has per-digit curls and Lerp | proof: test\n" +
+		"MAESTRO_CRITERIA: docs/GAME.md has an Arms entry under Viewmodels | proof: none\n" +
+		"MAESTRO_REVIEW: 1 | met | test: HandPoseTests.LerpBlendsCurls\n" +
+		"MAESTRO_REVIEW: 2 | met | file: docs/GAME.md:120\n" +
+		"MAESTRO_PROBLEM: the thumb mesh is coarse\n" +
+		"MAESTRO_VERDICT: ready\nMAESTRO_STATUS: check\n"
+	a.Criteria = Merge(a.Criteria, ParseCriteria(report))
+	a.Read(report)
+
+	last := "The checks pass and the screenshot shows both arms.\nMAESTRO_SHOW: HandsArtKit\n" +
+		"MAESTRO_VERDICT: ready\nMAESTRO_STATUS: done\n"
+	a.Criteria = Merge(a.Criteria, ParseCriteria(last))
+	a.Read(last)
+	if a.Answered() != 2 || len(a.Gaps()) != 0 || !a.Done() {
+		t.Fatalf("judgements lost: answered %d, gaps %q", a.Answered(), a.Gaps())
+	}
+	if len(a.Problems) != 1 || a.Unjudged() {
+		t.Fatalf("assessment = %+v", a)
+	}
+
+	// A criterion stated after the judgements stays unjudged.
+	a.Criteria = Merge(a.Criteria, []Criterion{{Text: "no colliders"}})
+	a.Read("MAESTRO_VERDICT: fixing")
+	if a.Verdict != Fixing || len(a.Judged) != 3 || a.Judged[2].Answered || !a.Judged[0].Answered {
+		t.Fatalf("assessment = %+v", a)
+	}
+}
+
+func TestReportLinesInMarkdown(t *testing.T) {
+	a := &Assessment{}
+	text := "## Self-assessment\n\n" +
+		"- MAESTRO_CRITERIA: the left arm mirrors the right | proof: test\n" +
+		"* `MAESTRO_CRITERIA: Release is safe to call twice | proof: test`\n" +
+		"1. **MAESTRO_CRITERIA:** under 8k triangles | proof: test\n\n" +
+		"- `MAESTRO_REVIEW: 1 | met | test: ViewArmTests.Mirror`\n" +
+		"* **MAESTRO_REVIEW:** #2 | **Met** ✅ | test: KitTests.ReleaseTwice\n" +
+		"> MAESTRO_REVIEW: 3. | Not met. | none\n" +
+		"- **MAESTRO_PROBLEM:** the wrist seam shows\n" +
+		"- **MAESTRO_VERDICT:** fixing\n" +
+		"We mention MAESTRO_REVIEW: 1 | not met | none in prose, which is not a line.\n"
+	a.Criteria = Merge(a.Criteria, ParseCriteria(text))
+	if len(a.Criteria) != 3 || a.Criteria[1].Text != "Release is safe to call twice" || a.Criteria[2].Proof != ProofTest {
+		t.Fatalf("criteria = %+v", a.Criteria)
+	}
+	a.Read(text)
+	if j := a.Judged[0]; !j.Met || j.Kind != ProofTest || j.Value != "ViewArmTests.Mirror" {
+		t.Fatalf("judgement 1 = %+v", j)
+	}
+	if j := a.Judged[1]; !j.Met || j.Value != "KitTests.ReleaseTwice" {
+		t.Fatalf("judgement 2 = %+v", j)
+	}
+	if j := a.Judged[2]; !j.Answered || j.Met {
+		t.Fatalf("judgement 3 = %+v", j)
+	}
+	if a.Verdict != Fixing || len(a.Problems) != 1 || a.Problems[0] != "the wrist seam shows" {
+		t.Fatalf("assessment = %+v", a)
+	}
+}
+
+func TestAReadyVerdictWithoutJudgementsIsUnjudged(t *testing.T) {
+	a := assessment()
+	a.Read("All done.\nMAESTRO_VERDICT: ready")
+	if !a.Unjudged() || a.Done() || a.Answered() != 0 {
+		t.Fatalf("assessment = %+v", a)
+	}
+	a.Read("MAESTRO_REVIEW: 1 | met | test: TestEmptyCart\nMAESTRO_VERDICT: ready")
+	if a.Unjudged() {
+		t.Fatal("a judged report counts as unjudged")
+	}
+}

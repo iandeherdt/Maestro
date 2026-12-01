@@ -94,11 +94,21 @@ type Assessment struct {
 	Reported bool
 }
 
+// reportLine matches one report line of the given keyword. Agents often
+// dress the lines up as Markdown: a list item, a quote, inline code or
+// bold around the keyword. That dressing is allowed and left out of the
+// captured text; prose that merely mentions the keyword is not a line.
+func reportLine(keyword string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^[ \t]*(?:(?:[-*+>]|\d{1,3}[.)])[ \t]+)?[` + "`" + `*_]*` + keyword +
+		`[` + "`" + `*_]*:[` + "`" + `*_ \t]*(.*?)[` + "`" + `* \t]*\r?$`)
+}
+
 var (
-	criteriaRE = regexp.MustCompile(`(?m)^[ \t]*MAESTRO_CRITERIA:[ \t]*(.*?)[ \t]*\r?$`)
-	reviewRE   = regexp.MustCompile(`(?m)^[ \t]*MAESTRO_REVIEW:[ \t]*(.*?)[ \t]*\r?$`)
-	problemRE  = regexp.MustCompile(`(?m)^[ \t]*MAESTRO_PROBLEM:[ \t]*(.*?)[ \t]*\r?$`)
-	verdictRE  = regexp.MustCompile(`(?mi)^[ \t]*MAESTRO_VERDICT:[ \t]*(ready|fixing)\b`)
+	criteriaRE = reportLine("MAESTRO_CRITERIA")
+	reviewRE   = reportLine("MAESTRO_REVIEW")
+	problemRE  = reportLine("MAESTRO_PROBLEM")
+	verdictRE  = regexp.MustCompile(`(?mi)^[ \t]*(?:(?:[-*+>]|\d{1,3}[.)])[ \t]+)?[` + "`" + `*_]*MAESTRO_VERDICT[` + "`" + `*_]*:[` + "`" + `*_ \t]*(ready|fixing)\b`)
+	numberRE   = regexp.MustCompile(`^\D{0,12}?(\d{1,3})\D{0,2}$`)
 	proofRE    = regexp.MustCompile(`(?i)\|\s*proof\s*:\s*([a-z]+)\s*$`)
 	evidenceRE = regexp.MustCompile(`(?i)^(test|file|screenshot|video|none)\s*(?::\s*(.*))?$`)
 	headingRE  = regexp.MustCompile(`(?i)^\s{0,3}(?:#{1,6}\s*)?\**(?:acceptance criteria|criteria|definition of done)\**\s*:?\s*$`)
@@ -227,36 +237,56 @@ func HasReport(text string) bool {
 
 // Read takes the self-assessment in text, when it holds one: one
 // "MAESTRO_REVIEW: <n> | met|not met | <evidence>" line per criterion,
-// "MAESTRO_PROBLEM:" lines and one "MAESTRO_VERDICT:" line. It replaces
-// the previous report.
+// "MAESTRO_PROBLEM:" lines and one "MAESTRO_VERDICT:" line.
+//
+// A message with review lines replaces the previous judgements as a
+// whole. A message without them, typically a short last turn after the
+// checks or the question about the screenshots that only repeats the
+// verdict, keeps the judgements the agent gave before: it said nothing
+// new about any criterion, so they are still its latest word on each.
 func (a *Assessment) Read(text string) {
 	if !HasReport(text) {
 		return
 	}
 	a.Reported = true
-	a.Judged = make([]Judgement, len(a.Criteria))
-	a.Problems = nil
+	reviews := reviewRE.FindAllStringSubmatch(text, -1)
+	problems := problemRE.FindAllStringSubmatch(text, -1)
+	if len(reviews) > 0 {
+		a.Judged = make([]Judgement, len(a.Criteria))
+	} else {
+		// Criteria added since stay unjudged.
+		for len(a.Judged) < len(a.Criteria) {
+			a.Judged = append(a.Judged, Judgement{})
+		}
+	}
+	if len(reviews) > 0 || len(problems) > 0 {
+		a.Problems = nil
+	}
 	a.Verdict = ""
-	for _, m := range reviewRE.FindAllStringSubmatch(text, -1) {
+	for _, m := range reviews {
 		parts := strings.SplitN(m[1], "|", 3)
 		if len(parts) < 2 {
 			continue
 		}
-		n, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(parts[0]), "#")))
+		num := numberRE.FindStringSubmatch(strings.TrimSpace(parts[0]))
+		if num == nil {
+			continue
+		}
+		n, err := strconv.Atoi(num[1])
 		if err != nil || n < 1 || n > len(a.Criteria) {
 			continue
 		}
 		var j Judgement
-		switch strings.ToLower(strings.Join(strings.Fields(parts[1]), " ")) {
-		case "met", "yes", "pass", "passed":
+		switch answer(parts[1]) {
+		case "met", "yes", "pass", "passed", "done":
 			j.Met = true
-		case "not met", "no", "fail", "failed", "unmet":
+		case "not met", "no", "fail", "failed", "unmet", "not done":
 		default:
 			continue
 		}
 		j.Answered = true
 		if len(parts) == 3 {
-			if e := evidenceRE.FindStringSubmatch(strings.TrimSpace(parts[2])); e != nil {
+			if e := evidenceRE.FindStringSubmatch(strings.Trim(strings.TrimSpace(parts[2]), "`")); e != nil {
 				j.Kind = strings.ToLower(e[1])
 				j.Value = Clean(e[2])
 				if j.Kind != ProofNone && j.Value == "" {
@@ -266,7 +296,7 @@ func (a *Assessment) Read(text string) {
 		}
 		a.Judged[n-1] = j
 	}
-	for _, m := range problemRE.FindAllStringSubmatch(text, -1) {
+	for _, m := range problems {
 		if p := Clean(m[1]); p != "" && len(a.Problems) < MaxProblems {
 			a.Problems = append(a.Problems, p)
 		}
@@ -274,6 +304,31 @@ func (a *Assessment) Read(text string) {
 	if ms := verdictRE.FindAllStringSubmatch(text, -1); len(ms) > 0 {
 		a.Verdict = strings.ToLower(ms[len(ms)-1][1])
 	}
+}
+
+// answer is the met or not met of a review line in plain lower-case
+// words, without the marks agents add to it ("**Met** ✅", "not met.").
+func answer(s string) string {
+	return strings.ToLower(strings.Join(strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) }), " "))
+}
+
+// Answered is how many criteria the agent gave a judgement for.
+func (a *Assessment) Answered() int {
+	n := 0
+	for i := range a.Criteria {
+		if i < len(a.Judged) && a.Judged[i].Answered {
+			n++
+		}
+	}
+	return n
+}
+
+// Unjudged reports whether the agent has criteria and a verdict but gave
+// no judgement for any of them. A ready verdict like that says nothing
+// about the criteria, and the report says so rather than show the verdict
+// as if it stood on them.
+func (a *Assessment) Unjudged() bool {
+	return a.Reported && a.Verdict != "" && len(a.Criteria) > 0 && a.Answered() == 0
 }
 
 // Gap is why criterion i does not count as met, in the service's words,
