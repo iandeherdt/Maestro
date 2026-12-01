@@ -174,6 +174,10 @@ func assessment(b *strings.Builder, a *assess.Assessment) {
 	default:
 		b.WriteString("\nThe agent's last verdict: " + code(a.Verdict) + ".\n")
 	}
+	if a.Unjudged() {
+		b.WriteString("\nThe agent gave this verdict without a judgement for any of the criteria, " +
+			"so it does not rest on them. Read the change itself.\n")
+	}
 	if len(a.Problems) > 0 {
 		b.WriteString("\nOther problems the agent named in its last round:\n\n" + tracker.Fence(strings.Join(a.Problems, "\n")) + "\n")
 	}

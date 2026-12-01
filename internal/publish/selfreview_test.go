@@ -73,3 +73,17 @@ func TestNoReportIsSaid(t *testing.T) {
 		t.Fatal("a section without self-review")
 	}
 }
+
+func TestAReadyVerdictWithoutJudgementsIsFlagged(t *testing.T) {
+	text := body("", nil, Proof{Assessment: reported("MAESTRO_VERDICT: ready")}, "")
+	for _, want := range []string{"No judgement was given.", "The agent's last verdict: `ready`.",
+		"without a judgement for any of the criteria"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("body lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(body("", nil, Proof{Assessment: reported("MAESTRO_REVIEW: 1 | met | none\nMAESTRO_VERDICT: ready")}, ""),
+		"without a judgement") {
+		t.Error("a judged report is flagged")
+	}
+}
