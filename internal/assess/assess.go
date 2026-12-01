@@ -92,7 +92,16 @@ type Assessment struct {
 	Verdict string
 	// Reported is true once the agent gave a self-assessment.
 	Reported bool
+	// Numbered is the highest criterion number the latest review lines
+	// gave. When it is above the number of criteria, the agent counted
+	// criteria the service does not know, so its lines cannot be matched
+	// to the criteria and none is taken.
+	Numbered int
 }
+
+// Mismatched reports whether the agent's review lines number more
+// criteria than were stated, so that they cannot be matched to them.
+func (a *Assessment) Mismatched() bool { return a.Numbered > len(a.Criteria) }
 
 // reportLine matches one report line of the given keyword. Agents often
 // dress the lines up as Markdown: a list item, a quote, inline code or
@@ -111,7 +120,7 @@ var (
 	numberRE   = regexp.MustCompile(`^\D{0,12}?(\d{1,3})\D{0,2}$`)
 	proofRE    = regexp.MustCompile(`(?i)\|\s*proof\s*:\s*([a-z]+)\s*$`)
 	evidenceRE = regexp.MustCompile(`(?i)^(test|file|screenshot|video|none)\s*(?::\s*(.*))?$`)
-	headingRE  = regexp.MustCompile(`(?i)^\s{0,3}(?:#{1,6}\s*)?\**(?:acceptance criteria|criteria|definition of done)\**\s*:?\s*$`)
+	headingRE  = regexp.MustCompile(`(?i)^\s{0,3}(?:#{1,6}\s*)?[*_]*(?:acceptance criteria|acceptance|criteria|success criteria|definition of done|done when)\s*:?[*_]*\s*:?\s*$`)
 	anyHeadRE  = regexp.MustCompile(`^\s{0,3}#{1,6}\s`)
 	itemRE     = regexp.MustCompile(`^\s*(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(.+?)\s*$`)
 )
@@ -253,6 +262,7 @@ func (a *Assessment) Read(text string) {
 	problems := problemRE.FindAllStringSubmatch(text, -1)
 	if len(reviews) > 0 {
 		a.Judged = make([]Judgement, len(a.Criteria))
+		a.Numbered = 0
 	} else {
 		// Criteria added since stay unjudged.
 		for len(a.Judged) < len(a.Criteria) {
@@ -273,7 +283,13 @@ func (a *Assessment) Read(text string) {
 			continue
 		}
 		n, err := strconv.Atoi(num[1])
-		if err != nil || n < 1 || n > len(a.Criteria) {
+		if err != nil || n < 1 || n > MaxCriteria+MaxCriteria {
+			continue
+		}
+		if n > a.Numbered {
+			a.Numbered = n
+		}
+		if n > len(a.Criteria) {
 			continue
 		}
 		var j Judgement
@@ -295,6 +311,12 @@ func (a *Assessment) Read(text string) {
 			}
 		}
 		a.Judged[n-1] = j
+	}
+	if a.Mismatched() {
+		// Which line is about which criterion cannot be told: showing
+		// them against the stated criteria would pair evidence with the
+		// wrong ones.
+		a.Judged = make([]Judgement, len(a.Criteria))
 	}
 	for _, m := range problems {
 		if p := Clean(m[1]); p != "" && len(a.Problems) < MaxProblems {
@@ -328,7 +350,7 @@ func (a *Assessment) Answered() int {
 // about the criteria, and the report says so rather than show the verdict
 // as if it stood on them.
 func (a *Assessment) Unjudged() bool {
-	return a.Reported && a.Verdict != "" && len(a.Criteria) > 0 && a.Answered() == 0
+	return a.Reported && a.Verdict != "" && len(a.Criteria) > 0 && a.Answered() == 0 && !a.Mismatched()
 }
 
 // Gap is why criterion i does not count as met, in the service's words,
@@ -336,6 +358,9 @@ func (a *Assessment) Unjudged() bool {
 // cites evidence, unless it asks for no proof, and the service did not
 // find the evidence missing.
 func (a *Assessment) Gap(i int) string {
+	if a.Mismatched() {
+		return "its judgement could not be matched to it"
+	}
 	if i >= len(a.Judged) || !a.Judged[i].Answered {
 		return "no judgement was given"
 	}
@@ -383,6 +408,28 @@ type Evidence struct {
 	// Shots are the captions of the service's screenshots and what the
 	// agent asked them to show.
 	Shots []string
+	// InTree are the names from TestNames that the repository holds at
+	// the change's head, such as tests that were there before it.
+	InTree map[string]bool
+}
+
+// TestNames are the names to look for of every test cited as evidence of
+// a criterion judged met.
+func (a *Assessment) TestNames() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, j := range a.Judged {
+		if !j.Answered || !j.Met || j.Kind != ProofTest {
+			continue
+		}
+		for _, n := range testNames(j.Value) {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
+	return out
 }
 
 // Confirm checks the evidence of every judgement that cites some.
@@ -398,16 +445,27 @@ func (a *Assessment) Confirm(ev Evidence) {
 		}
 		switch j.Kind {
 		case ProofTest:
-			name := testName(j.Value)
-			switch {
-			case len(name) < minTestName:
-				j.Check, j.Note = Missing, "the test name is too short to look for"
-			case strings.Contains(ev.VerifyOutput, name):
-				j.Check, j.Note = Found, "named in the output of the checks"
-			case anyContains(ev.Added, name):
-				j.Check, j.Note = Found, "in the code this change adds"
-			default:
-				j.Check, j.Note = Missing, "not in the code this change adds or in the output of the checks"
+			names := testNames(j.Value)
+			j.Check, j.Note = Missing, "not in the code this change adds, the repository or the output of the checks"
+			if len(names) == 0 {
+				j.Note = "the test name is too short to look for"
+			}
+			// The fullest name is tried first, in every place, and then
+			// the shorter ones: a test cited by its class and method is
+			// declared by its method alone.
+		look:
+			for _, name := range names {
+				switch {
+				case strings.Contains(ev.VerifyOutput, name):
+					j.Check, j.Note = Found, "named in the output of the checks"
+					break look
+				case anyContains(ev.Added, name):
+					j.Check, j.Note = Found, "in the code this change adds"
+					break look
+				case ev.InTree[name]:
+					j.Check, j.Note = Found, "in the repository, not changed by this change"
+					break look
+				}
 			}
 		case ProofFile:
 			p := filePath(j.Value)
@@ -435,14 +493,37 @@ func (a *Assessment) Confirm(ev Evidence) {
 	}
 }
 
-// testName is the name of a test as cited: the part before a space or an
-// opening parenthesis, without quotes.
-func testName(s string) string {
+// testNames are the names to look for of a test as cited, fullest first.
+// The cited name is the part before a space or an opening parenthesis,
+// without quotes. A qualified name ("CameraRigTests.Shot_Widens",
+// "tests::cart::empty", "CartTest#empty") is also looked for by its last
+// part, and a subtest ("TestCart/empty") by its test. Names shorter than
+// minTestName are left out: they would be found anywhere.
+func testNames(s string) []string {
 	s = strings.Trim(strings.TrimSpace(s), "`'\"")
 	if i := strings.IndexAny(s, " ("); i > 0 {
 		s = s[:i]
 	}
-	return s
+	var out []string
+	add := func(n string) {
+		if len(n) < minTestName {
+			return
+		}
+		for _, o := range out {
+			if o == n {
+				return
+			}
+		}
+		out = append(out, n)
+	}
+	add(s)
+	if i := strings.IndexByte(s, '/'); i > 0 {
+		add(s[:i])
+	}
+	if i := strings.LastIndexAny(s, ".:#"); i >= 0 && i < len(s)-1 {
+		add(s[i+1:])
+	}
+	return out
 }
 
 // filePath is a cited path without its line number.

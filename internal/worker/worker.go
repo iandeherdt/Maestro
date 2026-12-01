@@ -926,6 +926,9 @@ func reportSummary(a *assess.Assessment) string {
 	if a.Unjudged() {
 		msg += " It judged none of the criteria."
 	}
+	if a.Mismatched() {
+		msg += fmt.Sprintf(" Its report numbers %d criteria, more than the %d stated, so it was not matched to them.", a.Numbered, len(a.Criteria))
+	}
 	return msg
 }
 

@@ -2007,8 +2007,9 @@ unchanged and are the only ones.
   what cannot run in the sandbox); before `done`, read the whole change as a reviewer, check each
   criterion against its proof, look for what the criteria miss, and fix what falls short. The
   operator's `review.rubric` is added to these rules.
-- **Owner's criteria.** A list under a heading `Acceptance criteria`, `Criteria` or `Definition of
-  done` in the ticket's description is given to the agent as an `OWNER_CRITERIA` data block, and
+- **Owner's criteria.** A list under a heading `Acceptance criteria`, `Acceptance`, `Criteria`,
+  `Success criteria`, `Definition of done` or `Done when` (a Markdown heading or a bold line, with or
+  without a colon) in the ticket's description is given to the agent as an `OWNER_CRITERIA` data block, and
   numbered first in its report.
 - **The report.** In its final message the agent states the criteria it adds,
   `MAESTRO_CRITERIA: <text> | proof: test|screenshot|video|none`; one `MAESTRO_REVIEW: <n> |
@@ -2019,12 +2020,15 @@ unchanged and are the only ones.
   12, each cleaned and cut to 200 characters. A line may be dressed as Markdown (a list item, a
   quote, inline code or bold around the keyword); the met or not met may carry marks. A report with
   `MAESTRO_REVIEW` lines replaces the earlier judgements; one without them, such as a last turn that
-  only repeats the verdict, keeps them and updates the verdict.
+  only repeats the verdict, keeps them and updates the verdict. When review lines number more
+  criteria than were stated, the agent counted criteria the service does not know: no line is paired
+  with a criterion, and the pull request says why.
 - **Met.** In the report shown, a criterion counts as met when the agent says so and cites
   evidence, unless its proof is `none`, and the evidence was not found missing.
 - **Evidence.** Before the pull request is written, the service looks up what it can, for the
-  reader: a cited test name (3 characters or more) in the lines the change adds or in the verify
-  output; a cited file among the changed paths; a cited screenshot among the captions of the
+  reader: a cited test name (3 characters or more) in the verify output, the lines the change adds or
+  the repository's files at the change's head, also by the last part of a qualified name
+  (`CameraRigTests.Shot_Widens`, `cart::tests::empty`) and by the test of a subtest (`TestCart/empty`); a cited file among the changed paths; a cited screenshot among the captions of the
   screenshots the service took. Videos are not looked up.
 - **The pull request.** A section `Self-assessment (not verified)`: each criterion, met or not
   met, its evidence and what the service found of it, the verdict and the open problems, all agent

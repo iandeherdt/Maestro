@@ -825,3 +825,22 @@ func TestAMergeOfTheBaseIsImportedAndScanned(t *testing.T) {
 	_, err = l.mirror.Import(ctx, l.bundle(l.base+"..HEAD"), "k", l.base)
 	wantRejected(t, err, "single line of history")
 }
+
+func TestContainsLooksInTheTree(t *testing.T) {
+	l := newLab(t)
+	ctx := context.Background()
+	head := strings.TrimSpace(l.run(l.work, "rev-parse", "HEAD"))
+	if _, err := l.mirror.Contains(ctx, "main", []string{"A"}); err == nil {
+		t.Fatal("a ref name was accepted as a commit id")
+	}
+	got, err := l.mirror.Contains(ctx, head, []string{"func A", "Nowhere", "", "bad\nword"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got["func A"] || got["Nowhere"] || len(got) != 1 {
+		t.Fatalf("found %v", got)
+	}
+	if got, err := l.mirror.Contains(ctx, head, []string{"Nowhere"}); err != nil || len(got) != 0 {
+		t.Fatalf("found %v, %v", got, err)
+	}
+}

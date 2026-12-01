@@ -916,3 +916,43 @@ func (m *Mirror) Compact(ctx context.Context) error {
 	_, err := m.git(ctx, nil, 0, "-c", "gc.auto=6700", "-c", "gc.autoDetach=false", "gc", "--auto", "--quiet")
 	return err
 }
+
+// maxWords caps how many words one Contains call looks for.
+const maxWords = 64
+
+// Contains reports which of words appear, as fixed text, in a text file
+// of the tree at head. It is how the evidence an agent cites, such as the
+// name of a test that was there before its change, is looked up.
+func (m *Mirror) Contains(ctx context.Context, head string, words []string) (map[string]bool, error) {
+	if !shaRE.MatchString(head) {
+		return nil, fmt.Errorf("invalid commit id")
+	}
+	found := map[string]bool{}
+	args := []string{"grep", "-F", "-o", "-h", "-I", "--no-color", "--no-textconv"}
+	n := 0
+	for _, w := range words {
+		if w == "" || strings.ContainsAny(w, "\n\r\x00") || n >= maxWords {
+			continue
+		}
+		args = append(args, "-e", w)
+		n++
+	}
+	if n == 0 {
+		return found, nil
+	}
+	args = append(args, head, "--")
+	out, err := m.git(ctx, nil, 1<<20, args...)
+	if err != nil {
+		var ee *exec.ExitError
+		// Status 1: nothing matched.
+		if !errors.As(err, &ee) || ee.ExitCode() != 1 {
+			return nil, err
+		}
+	}
+	for _, l := range strings.Split(string(out), "\n") {
+		if l != "" {
+			found[l] = true
+		}
+	}
+	return found, nil
+}

@@ -44,6 +44,13 @@ type Mirror interface {
 	MergeBase(ctx context.Context, workspaceKey, branch, baseBranch, name, email string) (mirror.BaseMerge, string, error)
 }
 
+// treeSearcher is the mirror's look-up of text in a commit's files. It
+// is optional: without it, cited tests are only looked for in the change
+// and the checks' output.
+type treeSearcher interface {
+	Contains(ctx context.Context, head string, words []string) (map[string]bool, error)
+}
+
 // Publisher implements the publish gate.
 type Publisher struct {
 	// Config returns the configuration in force.
@@ -137,6 +144,15 @@ func (p *Publisher) Publish(ctx context.Context, is issue.Issue, ws workspace.Wo
 		}
 		for _, s := range v.Screenshots {
 			ev.Shots = append(ev.Shots, s.Caption)
+		}
+		// A test that was there before the change counts too; one the
+		// mirror cannot look up is only looked for in the change.
+		if t, ok := p.Mirror.(treeSearcher); ok {
+			if names := a.TestNames(); len(names) > 0 {
+				if found, err := t.Contains(ctx, imp.Head, names); err == nil {
+					ev.InTree = found
+				}
+			}
 		}
 		a.Confirm(ev)
 	}

@@ -97,7 +97,6 @@ func TestReadAndGaps(t *testing.T) {
 		"MAESTRO_REVIEW: #2 | Met | screenshot: /pricing\n" +
 		"MAESTRO_REVIEW: 3 | met | none\n" +
 		"MAESTRO_REVIEW: 4 | met | none\n" +
-		"MAESTRO_REVIEW: 9 | met | test: TestOutOfRange\n" +
 		"MAESTRO_REVIEW: 2 | maybe | none\n" +
 		"MAESTRO_PROBLEM: the error message is not translated\n" +
 		"MAESTRO_VERDICT: ready\n")
@@ -258,5 +257,73 @@ func TestAReadyVerdictWithoutJudgementsIsUnjudged(t *testing.T) {
 	a.Read("MAESTRO_REVIEW: 1 | met | test: TestEmptyCart\nMAESTRO_VERDICT: ready")
 	if a.Unjudged() {
 		t.Fatal("a judged report counts as unjudged")
+	}
+}
+
+// The case from a Unity pull request: the agent numbered the ticket's
+// criteria first, but the service had not read them from the ticket, so
+// every review line was one criterion off and each criterion showed the
+// evidence of another.
+func TestReviewLinesNumberingMoreCriteriaThanStatedAreNotPaired(t *testing.T) {
+	a := &Assessment{}
+	report := "MAESTRO_CRITERIA: shot shake stays inside the EyeClearance clamp | proof: test\n" +
+		"MAESTRO_CRITERIA: docs/GAME.md describes the shot FOV punch | proof: none\n" +
+		"MAESTRO_REVIEW: 1 | met | test: CameraRigTests.ShotgunShot_PunchesTheFov\n" +
+		"MAESTRO_REVIEW: 2 | met | test: CameraRigTests.ShotShake_StaysInsideTheEyeClearanceClamp\n" +
+		"MAESTRO_REVIEW: 3 | met | file: docs/GAME.md:88\n" +
+		"MAESTRO_VERDICT: ready\n"
+	a.Criteria = Merge(a.Criteria, ParseCriteria(report))
+	a.Read(report)
+	if !a.Mismatched() || a.Numbered != 3 || a.Answered() != 0 || a.Unjudged() || a.Done() {
+		t.Fatalf("assessment = %+v", a)
+	}
+	if g := a.Gap(0); g != "its judgement could not be matched to it" {
+		t.Fatalf("gap = %q", g)
+	}
+
+	// A later report that numbers them right is read.
+	a.Read("MAESTRO_REVIEW: 1 | met | test: CameraRigTests.ShotShake_StaysInsideTheEyeClearanceClamp\n" +
+		"MAESTRO_REVIEW: 2 | met | file: docs/GAME.md:88\nMAESTRO_VERDICT: ready")
+	if a.Mismatched() || a.Answered() != 2 {
+		t.Fatalf("assessment = %+v", a)
+	}
+}
+
+func TestQualifiedTestNamesAreFound(t *testing.T) {
+	a := &Assessment{Criteria: []Criterion{{Text: "a"}, {Text: "b"}, {Text: "c"}, {Text: "d"}, {Text: "e"}}}
+	a.Read("MAESTRO_REVIEW: 1 | met | test: CameraRigTests.ShotgunShot_PunchesTheFov_ThenReturnsToBase\n" +
+		"MAESTRO_REVIEW: 2 | met | test: FovPunchTests.Shot_WidensByItsPunch (EditMode)\n" +
+		"MAESTRO_REVIEW: 3 | met | test: cart::tests::empty_cart_is_refused\n" +
+		"MAESTRO_REVIEW: 4 | met | test: TestCart/empty\n" +
+		"MAESTRO_REVIEW: 5 | met | test: CameraShakeTests.GatlingSustainedFire_IsASteadyBuzz\n")
+	names := a.TestNames()
+	if strings.Join(names, " ") != "CameraRigTests.ShotgunShot_PunchesTheFov_ThenReturnsToBase ShotgunShot_PunchesTheFov_ThenReturnsToBase "+
+		"FovPunchTests.Shot_WidensByItsPunch Shot_WidensByItsPunch cart::tests::empty_cart_is_refused empty_cart_is_refused "+
+		"TestCart/empty TestCart CameraShakeTests.GatlingSustainedFire_IsASteadyBuzz GatlingSustainedFire_IsASteadyBuzz" {
+		t.Fatalf("names = %q", names)
+	}
+	a.Confirm(Evidence{
+		VerifyOutput: "Passed Game.Tests.FovPunchTests.Shot_WidensByItsPunch",
+		Added: []string{"        public void ShotgunShot_PunchesTheFov_ThenReturnsToBase()",
+			"    fn empty_cart_is_refused() {", "func TestCart(t *testing.T) {"},
+		InTree: map[string]bool{"GatlingSustainedFire_IsASteadyBuzz": true},
+	})
+	want := []string{"in the code this change adds", "named in the output of the checks", "in the code this change adds",
+		"in the code this change adds", "in the repository, not changed by this change"}
+	for i, w := range want {
+		if j := a.Judged[i]; j.Check != Found || j.Note != w {
+			t.Errorf("judgement %d = %+v, want found %q", i+1, j, w)
+		}
+	}
+	if gaps := a.Gaps(); len(gaps) != 0 {
+		t.Fatalf("gaps = %q", gaps)
+	}
+}
+
+func TestTicketCriteriaHeadings(t *testing.T) {
+	for _, h := range []string{"**Acceptance criteria:**", "### Acceptance Criteria", "Done when:", "__Acceptance__", "**Success criteria**:"} {
+		if got := TicketCriteria("Do it.\n\n" + h + "\n- the thing works\n"); len(got) != 1 {
+			t.Errorf("heading %q: criteria = %+v", h, got)
+		}
 	}
 }
