@@ -56,7 +56,7 @@ func (o *Orchestrator) unblock(ctx context.Context, want string) UnblockResult {
 		return UnblockResult{Err: err}
 	}
 	for _, is := range blocked {
-		if !SameIdentifier(want, is.Identifier) {
+		if !SameIdentifier(want, is.Identifier) || is.Closed {
 			continue
 		}
 		res := UnblockResult{Identifier: is.Identifier, Found: true}

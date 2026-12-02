@@ -195,8 +195,11 @@ func TestTicketMovedByAPersonWhileWaiting(t *testing.T) {
 	e, c = published(t)
 	e.tr.Move("id-1", "Done")
 	e.tick()
-	if c.calls != 0 || e.o.claimed["id-1"] || len(e.ws.removed) != 1 {
+	if c.calls != 1 || e.o.claimed["id-1"] || len(e.ws.removed) != 1 || len(e.o.awaiting) != 0 {
 		t.Fatalf("calls %d, removed %v", c.calls, e.ws.removed)
+	}
+	if w := e.tr.StateWrites("id-1"); w[len(w)-1] == "Done" && len(w) > 1 && w[len(w)-2] == "Done" {
+		t.Errorf("a ticket closed without a merge was written again: %v", w)
 	}
 	// Deleted.
 	e, c = published(t)
@@ -419,5 +422,58 @@ func TestABlockSaysWhenTheDiskIsNearlyFull(t *testing.T) {
 	}
 	if lead, _, _ := strings.Cut(post, "```"); !strings.Contains(lead, note) {
 		t.Errorf("the disk is not mentioned:\n%s", post)
+	}
+}
+
+// A person merges the pull request while its checks still run. The ticket
+// is done: it must not stay in progress, nor be blocked as "closed".
+func TestMergedWhileWaitingForChecksIsDone(t *testing.T) {
+	e, c := published(t)
+	e.cfg.Tracker.DoneState = "Done"
+	r := &fakeReviews{}
+	e.o.d.Reviews = r
+	c.status = CheckStatus{State: ChecksMerged}
+	e.tick()
+	if lastState(e) != "Done" || e.o.claimed["id-1"] || len(e.o.awaiting) != 0 {
+		t.Fatalf("state %s, claimed %v, awaiting %d", lastState(e), e.o.claimed["id-1"], len(e.o.awaiting))
+	}
+	if len(r.deleted) != 1 || len(e.ws.removed) != 1 || !strings.Contains(comments(e), "Pull request #7 was merged.") {
+		t.Fatalf("deleted %v, removed %v, comments %q", r.deleted, e.ws.removed, comments(e))
+	}
+	if strings.Contains(comments(e), "Blocked") {
+		t.Error("a merged pull request blocked the ticket")
+	}
+}
+
+// The merge said "Closes #n", so the ticket is already closed when the
+// service looks, while its card still stands in progress.
+func TestClosedByTheMergeWhileWaitingIsDone(t *testing.T) {
+	e, c := published(t)
+	e.cfg.Tracker.DoneState = "Done"
+	e.o.d.Reviews = &fakeReviews{}
+	is := e.tr.Get("id-1")
+	is.Closed = true
+	e.tr.Put(is)
+	c.status = CheckStatus{State: ChecksMerged}
+	e.tick()
+	if lastState(e) != "Done" || e.o.claimed["id-1"] || len(e.o.awaiting) != 0 || len(e.ws.removed) != 1 {
+		t.Fatalf("state %s, claimed %v, removed %v", lastState(e), e.o.claimed["id-1"], e.ws.removed)
+	}
+}
+
+func TestMergedWhileWaitingIsRetriedWhenTheStateWriteFails(t *testing.T) {
+	e, c := published(t)
+	e.cfg.Tracker.DoneState = "Done"
+	e.o.d.Reviews = &fakeReviews{}
+	c.status = CheckStatus{State: ChecksMerged}
+	e.tr.FailWrites = 1
+	e.tick()
+	if lastState(e) != "In Progress" || !e.o.claimed["id-1"] || len(e.o.awaiting) != 1 {
+		t.Fatalf("state %s", lastState(e))
+	}
+	e.clock.advance(61 * time.Second)
+	e.tick()
+	if lastState(e) != "Done" || e.o.claimed["id-1"] || len(e.o.awaiting) != 0 {
+		t.Fatalf("state %s", lastState(e))
 	}
 }

@@ -945,5 +945,5 @@ func stillWanted(cfg *config.Config, is issue.Issue) bool {
 			active = false
 		}
 	}
-	return active && is.Dispatchable && is.HasLabels(cfg.Tracker.RequiredLabels)
+	return active && !is.Closed && is.Dispatchable && is.HasLabels(cfg.Tracker.RequiredLabels)
 }

@@ -120,6 +120,9 @@ type Orchestrator struct {
 	// issues whose closed pull request was already commented on.
 	handoffAt   time.Time
 	closedNoted map[string]bool
+	// sweptNoted holds closed tickets in a working state whose pull
+	// request was not merged, so they are not looked at on every run.
+	sweptNoted map[string]bool
 	// needUpdate holds the awaiting issues whose branch has to be brought
 	// up to date because a pull request was merged since. updateHandoff
 	// says the same for the tickets that wait for a person. conflictNoted
@@ -166,7 +169,7 @@ func New(cfg *config.Config, d Deps) *Orchestrator {
 		d:         d,
 		running:   map[string]*runEntry{},
 		awaiting:  map[string]*PublishRecord{},
-		checkedAt: map[string]time.Time{}, awaitAttempt: map[string]int{}, noChecksNoted: map[string]bool{}, closedNoted: map[string]bool{},
+		checkedAt: map[string]time.Time{}, awaitAttempt: map[string]int{}, noChecksNoted: map[string]bool{}, closedNoted: map[string]bool{}, sweptNoted: map[string]bool{},
 		needUpdate: map[string]bool{}, conflictNoted: map[string]bool{},
 		planNoted: map[string]bool{}, designNoted: map[string]bool{},
 		claimed:   map[string]bool{},
@@ -245,11 +248,13 @@ func (o *Orchestrator) persist() {
 
 func (o *Orchestrator) isActive(is issue.Issue) bool {
 	s := issue.NormalizeState(is.State)
-	return o.active[s] && !o.terminal[s]
+	return !is.Closed && o.active[s] && !o.terminal[s]
 }
 
+// isTerminal: the ticket is finished. A ticket the tracker reports closed
+// is, even while its card still stands in a working column.
 func (o *Orchestrator) isTerminal(is issue.Issue) bool {
-	return o.terminal[issue.NormalizeState(is.State)]
+	return is.Closed || o.terminal[issue.NormalizeState(is.State)]
 }
 
 // routable: the adapter approved it and it carries this worker's labels.
@@ -1268,13 +1273,33 @@ func (o *Orchestrator) watchChecks(ctx context.Context) {
 		is, found := byID[id]
 		inProgress := issue.NormalizeState(is.State) == issue.NormalizeState(o.cfg.Tracker.InProgressState)
 		switch {
-		case !found, o.isTerminal(is):
-			// Closed or deleted while waiting. The pull request is left alone.
+		case found && o.isTerminal(is):
+			// Closed while waiting. A pull request that says "Closes #n"
+			// closes the ticket when a person merges it, before its checks
+			// finished: then the ticket is done, not only closed, and its
+			// card must not stay where it was.
+			st, err := o.d.Checks.Check(ctx, *rec)
+			if err != nil && !o.now().After(rec.ChecksDeadline) {
+				o.d.Log.Warn("pull request could not be read, will retry", "issue", rec.Identifier, "error", err)
+				continue
+			}
+			if err == nil && st.State == ChecksMerged {
+				if !o.finishMerged(ctx, is, rec.PRNumber) {
+					continue
+				}
+				o.dropAwaiting(id)
+				o.release(id)
+				continue
+			}
+			// Otherwise the pull request is left alone.
 			o.dropAwaiting(id)
 			o.release(id)
-			if found {
-				o.cleanup(ctx, is)
-			}
+			o.cleanup(ctx, is)
+			continue
+		case !found:
+			// Deleted while waiting. The pull request is left alone.
+			o.dropAwaiting(id)
+			o.release(id)
 			continue
 		case !inProgress:
 			// A person moved the ticket. Their state stands: it is not
@@ -1347,6 +1372,13 @@ func (o *Orchestrator) watchChecks(ctx context.Context) {
 			// what is there now, so the service stops and a person decides.
 			o.dropAwaiting(id)
 			o.block(ctx, is, "foreign_push", "", "", 0)
+		case ChecksMerged:
+			// A person merged it without waiting for the checks.
+			if !o.finishMerged(ctx, is, rec.PRNumber) {
+				continue
+			}
+			o.dropAwaiting(id)
+			o.release(id)
 		case ChecksClosed:
 			o.dropAwaiting(id)
 			o.block(ctx, is, "pull_request_closed", "", "", 0)
@@ -1377,6 +1409,74 @@ func (o *Orchestrator) watchChecks(ctx context.Context) {
 // reworkState is where a ticket goes when a reviewer asks for changes.
 const reworkState = "Rework"
 
+// lingeringStates are the states the hand-off watch reads: the hand-off
+// state, and the other states the service works in, where a ticket whose
+// pull request was merged without the service seeing it can be left
+// behind (see sweepClosed).
+func (o *Orchestrator) lingeringStates() []string {
+	out := []string{o.cfg.Tracker.HandoffState}
+	for _, s := range []string{o.cfg.Tracker.InProgressState, o.cfg.Tracker.BlockedState, reworkState} {
+		if s == "" || s == reworkState && !o.hasActiveState(reworkState) {
+			continue
+		}
+		dup := false
+		for _, have := range out {
+			dup = dup || issue.NormalizeState(have) == issue.NormalizeState(s)
+		}
+		if !dup {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// sweepClosed finishes a ticket that the tracker reports closed while its
+// card still stands in progress, blocked or in rework: its pull request
+// was merged ("Closes #n") at a moment the service did not follow it,
+// such as while the service was restarting. Only closed tickets are
+// looked at. An open one there is work in progress, and the merged pull
+// request on its branch may be an earlier round of it.
+func (o *Orchestrator) sweepClosed(ctx context.Context, is issue.Issue) {
+	if !is.Closed || o.sweptNoted[is.ID] {
+		return
+	}
+	st, err := o.d.Reviews.Review(ctx, is)
+	if err != nil {
+		o.d.Log.Warn("pull request could not be read, will retry", "issue", is.Identifier, "error", err)
+		return
+	}
+	if st.State != ReviewMerged {
+		// Closed by a person, not by a merge. It stays where they left it,
+		// and is not looked at again while it stays there.
+		o.sweptNoted[is.ID] = true
+		return
+	}
+	o.finishMerged(ctx, is, st.PRNumber)
+}
+
+// finishMerged finishes a ticket whose pull request a person merged: the
+// branch is deleted, the ticket moves to the done state, the workspace
+// goes. It reports false when the state could not be written; the next
+// look finds the merged pull request again and retries.
+func (o *Orchestrator) finishMerged(ctx context.Context, is issue.Issue, prNumber int) bool {
+	// The branch goes first. If the state write then fails, the next run
+	// finds the merged pull request again and retries.
+	if o.d.Reviews != nil {
+		if err := o.d.Reviews.DeleteBranch(ctx, is); err != nil {
+			o.d.Log.Warn("merged branch not deleted", "issue", is.Identifier, "error", err)
+		}
+	}
+	if err := o.d.Tracker.SetState(ctx, is, o.cfg.Tracker.DoneState); err != nil {
+		o.d.Log.Warn("done state not written, will retry", "issue", is.Identifier, "error", err)
+		return false
+	}
+	o.cleanup(ctx, is)
+	o.comment(ctx, is, fmt.Sprintf("Pull request #%d was merged.", prNumber), "")
+	o.tell(is, fmt.Sprintf("Pull request #%d was merged.", prNumber))
+	o.baseMoved()
+	return true
+}
+
 // watchHandoff looks at the tickets waiting for a person (SPEC 15.8). It
 // keeps no state of its own between runs beyond a throttle: after a restart
 // it finds the same tickets on the board again.
@@ -1389,7 +1489,7 @@ func (o *Orchestrator) watchHandoff(ctx context.Context) {
 		return
 	}
 	o.handoffAt = o.now()
-	issues, err := o.d.Tracker.FetchIssuesByStates(ctx, []string{o.cfg.Tracker.HandoffState})
+	issues, err := o.d.Tracker.FetchIssuesByStates(ctx, o.lingeringStates())
 	if err != nil {
 		o.d.Log.Warn("hand-off tickets could not be read, will retry", "error", err)
 		return
@@ -1406,6 +1506,10 @@ func (o *Orchestrator) watchHandoff(ctx context.Context) {
 			continue
 		}
 		seen[is.ID] = true
+		if issue.NormalizeState(is.State) != issue.NormalizeState(o.cfg.Tracker.HandoffState) {
+			o.sweepClosed(ctx, is)
+			continue
+		}
 		st, err := o.d.Reviews.Review(ctx, is)
 		if err != nil {
 			o.d.Log.Warn("pull request could not be read, will retry", "issue", is.Identifier, "error", err)
@@ -1416,20 +1520,9 @@ func (o *Orchestrator) watchHandoff(ctx context.Context) {
 			delete(o.closedNoted, is.ID)
 			o.watchDesign(ctx, is)
 		case ReviewMerged:
-			// The branch goes first. If the state write then fails, the
-			// next run finds the merged pull request again and retries.
-			if err := o.d.Reviews.DeleteBranch(ctx, is); err != nil {
-				o.d.Log.Warn("merged branch not deleted", "issue", is.Identifier, "error", err)
+			if o.finishMerged(ctx, is, st.PRNumber) {
+				delete(o.closedNoted, is.ID)
 			}
-			if err := o.d.Tracker.SetState(ctx, is, o.cfg.Tracker.DoneState); err != nil {
-				o.d.Log.Warn("done state not written, will retry", "issue", is.Identifier, "error", err)
-				continue
-			}
-			o.cleanup(ctx, is)
-			o.comment(ctx, is, fmt.Sprintf("Pull request #%d was merged.", st.PRNumber), "")
-			o.tell(is, fmt.Sprintf("Pull request #%d was merged.", st.PRNumber))
-			delete(o.closedNoted, is.ID)
-			o.baseMoved()
 		case ReviewClosed:
 			if !o.closedNoted[is.ID] {
 				o.closedNoted[is.ID] = true
@@ -1476,6 +1569,11 @@ func (o *Orchestrator) watchHandoff(ctx context.Context) {
 	for id := range o.conflictNoted {
 		if !seen[id] {
 			delete(o.conflictNoted, id)
+		}
+	}
+	for id := range o.sweptNoted {
+		if !seen[id] {
+			delete(o.sweptNoted, id)
 		}
 	}
 }

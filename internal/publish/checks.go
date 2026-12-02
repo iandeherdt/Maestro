@@ -28,7 +28,11 @@ func (p *Publisher) Check(ctx context.Context, rec orchestrator.PublishRecord) (
 	if err != nil {
 		return none, err
 	}
-	if pr.State != changeOpen {
+	switch pr.State {
+	case changeOpen:
+	case changeMerged:
+		return orchestrator.CheckStatus{State: orchestrator.ChecksMerged}, nil
+	default:
 		return orchestrator.CheckStatus{State: orchestrator.ChecksClosed}, nil
 	}
 	if pr.HeadSHA != rec.HeadSHA {

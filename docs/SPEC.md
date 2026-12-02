@@ -2260,10 +2260,14 @@ the startup check in Section 15.7.
 
 For each Publish Record, every `publish.checks_poll_interval_ms`:
 
-1. Refresh the issue. If it is gone or terminal, drop the record and release the claim. If a
-   person moved it out of the in-progress state, drop the record and release the claim without
-   writing a state: their choice stands.
-2. Read the pull request. If it is closed or merged, block the issue with `pull_request_closed`.
+1. Refresh the issue. If it is gone, drop the record and release the claim. If it is terminal
+   or closed, read the pull request: when it was merged, finish the issue as a merged hand-off
+   (delete the branch, write the done state); otherwise drop the record and release the claim.
+   If a person moved it out of the in-progress state, drop the record and release the claim
+   without writing a state: their choice stands.
+2. Read the pull request. If it was merged (a person merged it before its checks finished),
+   finish the issue as a merged hand-off. If it is closed without a merge, block the issue with
+   `pull_request_closed`.
    If its head is not `head_sha`, someone else pushed to the branch: block the issue with
    `foreign_push`. If the host says it conflicts with its base branch (GitHub's
    `mergeable_state` `dirty`, GitLab's `has_conflicts`), its CI does not run, so waiting would
