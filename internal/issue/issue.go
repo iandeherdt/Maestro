@@ -41,6 +41,13 @@ type Issue struct {
 	UpdatedAt    time.Time
 	AuthorID     string
 	ContentHash  string
+	// Closed is true for a ticket the tracker reports as closed while its
+	// card, or its state label, still stands in a state the service works
+	// in (in progress, hand-off, blocked, rework). State then names that
+	// state, so the service can find the ticket and finish it, typically
+	// after its pull request was merged with "Closes #n". A closed ticket
+	// is never active and always counts as finished.
+	Closed bool
 }
 
 // NormalizeState trims and lowercases a state name, for comparison only.

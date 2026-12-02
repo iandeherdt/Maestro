@@ -392,7 +392,7 @@ func TestBoardTaskWrittenByTheServiceIsDispatchable(t *testing.T) {
 
 func TestBoardClosedIssueIsTerminal(t *testing.T) {
 	h := newBoardHub(t)
-	h.card(1, "ian", "In Progress", "linux").state = "closed"
+	h.card(1, "ian", "Todo", "linux").state = "closed"
 	a := boardAdapter(t, h)
 	if got, _ := a.FetchIssuesByStates(ctx, active); len(got) != 0 {
 		t.Fatalf("a closed issue is active: %v", got)
@@ -400,6 +400,20 @@ func TestBoardClosedIssueIsTerminal(t *testing.T) {
 	got, err := a.FetchIssuesByStates(ctx, []string{"Done"})
 	if err != nil || len(got) != 1 || got[0].State != "Done" || got[0].Dispatchable {
 		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+// A pull request merged with "Closes #n" before its checks finished closes
+// the issue while its card is still in progress. The card's column is
+// reported, marked closed, so the service can finish the ticket.
+func TestBoardClosedIssueInAWorkingColumnKeepsItsColumn(t *testing.T) {
+	for _, col := range []string{"In Progress", "Human Review", "Blocked", "Rework"} {
+		h := newBoardHub(t)
+		h.card(1, "ian", col, "linux").state = "closed"
+		got, err := boardAdapter(t, h).FetchIssuesByStates(ctx, []string{col})
+		if err != nil || len(got) != 1 || got[0].State != col || !got[0].Closed || got[0].Dispatchable {
+			t.Fatalf("%s: got %+v, %v", col, got, err)
+		}
 	}
 }
 

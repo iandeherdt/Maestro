@@ -638,7 +638,7 @@ func TestCheckSeesForeignPushAndClosedPullRequest(t *testing.T) {
 		t.Errorf("closed: %+v", st)
 	}
 	c.pr["merged"] = true
-	if st, _ := p.Check(ctx, record); st.State != orchestrator.ChecksClosed {
+	if st, _ := p.Check(ctx, record); st.State != orchestrator.ChecksMerged {
 		t.Errorf("merged: %+v", st)
 	}
 }

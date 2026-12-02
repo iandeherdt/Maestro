@@ -263,7 +263,7 @@ func (d *Desk) Finished(ctx context.Context, is issue.Issue) (bool, int, error) 
 		return false, 0, err
 	}
 	for _, t := range tasks {
-		done := false
+		done := t.Closed // closed, though its card has not moved yet
 		for _, s := range d.TerminalStates {
 			done = done || strings.EqualFold(strings.TrimSpace(t.State), strings.TrimSpace(s))
 		}

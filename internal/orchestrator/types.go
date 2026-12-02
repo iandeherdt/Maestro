@@ -270,12 +270,15 @@ const (
 	ChecksFailed
 	// ChecksForeignPush: the pull request's head is not the pushed commit.
 	ChecksForeignPush
-	// ChecksClosed: the pull request was closed or merged by someone.
+	// ChecksClosed: the pull request was closed by someone without a merge.
 	ChecksClosed
 	// ChecksConflict: the pull request conflicts with its base branch.
 	// GitHub does not run pull request workflows on it, so waiting for the
 	// checks would only end at the deadline.
 	ChecksConflict
+	// ChecksMerged: a person merged the pull request before its checks
+	// finished. The work is done.
+	ChecksMerged
 )
 
 // CheckStatus is the result of one look at a pull request's checks.

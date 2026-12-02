@@ -167,6 +167,9 @@ func (s *sweeper) deps() cleanup.Deps {
 		Busy:     s.busy,
 		Log:      s.log,
 		Finished: func(is issue.Issue) bool {
+			if is.Closed {
+				return true
+			}
 			for _, t := range cfg.Tracker.TerminalStates {
 				if issue.NormalizeState(t) == issue.NormalizeState(is.State) {
 					return true

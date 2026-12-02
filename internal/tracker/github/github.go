@@ -70,11 +70,14 @@ type Adapter struct {
 	log    *slog.Logger
 	now    func() time.Time
 
-	required     []string
-	firstActive  string
-	terminal     string
-	done         string            // normalized done state; writing it rechecks blockers
-	handoff      string            // normalized
+	required    []string
+	firstActive string
+	terminal    string
+	done        string // normalized done state; writing it rechecks blockers
+	handoff     string // normalized
+	// lingering are the normalized states a closed issue can still stand
+	// in until the service finishes it: the states it works in.
+	lingering    map[string]bool
 	ownedStates  map[string]string // normalized -> configured name
 	authors      map[string]bool
 	commenters   map[string]bool
@@ -233,6 +236,7 @@ func New(cfg *config.Config, opt Options) (*Adapter, error) {
 		authors:     loginSet(cfg.Tracker.AllowedAuthors),
 		commenters:  loginSet(cfg.Tracker.AllowedCommenters),
 		ownedStates: map[string]string{},
+		lingering:   map[string]bool{},
 		numbers:     map[string]int{}, cache: map[int]*cachedIssue{}, written: map[int]time.Time{},
 		waiting: map[int]string{},
 	}
@@ -241,6 +245,11 @@ func New(cfg *config.Config, opt Options) (*Adapter, error) {
 		cfg.Tracker.DoneState, reworkState, cfg.Tracker.DesignState} {
 		if s != "" {
 			a.ownedStates[norm(s)] = s
+		}
+	}
+	for _, s := range []string{cfg.Tracker.InProgressState, cfg.Tracker.HandoffState, cfg.Tracker.BlockedState, reworkState} {
+		if s != "" {
+			a.lingering[norm(s)] = true
 		}
 	}
 	if a.ownedStates[a.firstActive] != "" {
@@ -319,7 +328,13 @@ func (a *Adapter) FetchIssuesByStates(ctx context.Context, states []string) ([]i
 	var out []issue.Issue
 	seen := map[int]bool{}
 	for _, state := range states {
-		q := url.Values{"state": {"open"}, "labels": {a.prefix + norm(state)}}
+		// A closed issue can only still matter in a state the service
+		// works in; there it waits to be finished (see normalize).
+		open := "open"
+		if a.lingering[norm(state)] {
+			open = "all"
+		}
+		q := url.Values{"state": {open}, "labels": {a.prefix + norm(state)}}
 		err := a.c.list(ctx, a.path("/issues"), q, func(page json.RawMessage) error {
 			var raws []json.RawMessage
 			if err := json.Unmarshal(page, &raws); err != nil {
@@ -346,7 +361,7 @@ func (a *Adapter) FetchIssuesByStates(ctx context.Context, states []string) ([]i
 					if err != nil {
 						return err
 					}
-					if fresh.NodeID != gi.NodeID || fresh.State != "open" {
+					if fresh.NodeID != gi.NodeID || fresh.State != "open" && open == "open" {
 						continue
 					}
 					gi = fresh
@@ -542,12 +557,17 @@ func (a *Adapter) normalize(ctx context.Context, gi ghIssue, on *card) (issue.Is
 	is.ContentHash = issue.ContentHash(is.Title, is.Description)
 
 	switch {
-	case gi.State == "closed" && a.board != nil && on != nil && a.handoff != "" && norm(on.status) == a.handoff:
+	case gi.State == "closed" && a.board != nil && on != nil && a.lingering[norm(on.status)]:
 		// A merged pull request that says "Closes #n" closes the issue
-		// while its card still waits in the hand-off column. The card keeps
-		// that column, so the service sees the merge and finishes the
-		// ticket: the branch is deleted and the card moves to Done.
-		is.State = strings.TrimSpace(on.status)
+		// while its card still stands in a column the service works in:
+		// waiting for review, or still in progress when the pull request
+		// was merged before its checks finished. The card keeps that
+		// column, so the service sees the merge and finishes the ticket:
+		// the branch is deleted and the card moves to Done.
+		is.State, is.Closed = strings.TrimSpace(on.status), true
+	case gi.State == "closed" && a.board == nil && len(stateLabels) == 1 && a.lingering[norm(stateLabels[0])]:
+		// The same with state labels: the label still says where it stood.
+		is.State, is.Closed = strings.TrimSpace(stateLabels[0]), true
 	case gi.State == "closed":
 		is.State = a.terminal
 	case a.board != nil:

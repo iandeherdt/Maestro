@@ -200,7 +200,7 @@ func (h *hub) serve(w http.ResponseWriter, r *http.Request) {
 		var items []any
 		for _, n := range nums {
 			fi := h.issues[n]
-			if fi.state != "open" {
+			if st := r.URL.Query().Get("state"); fi.state != "open" && st != "all" && st != fi.state {
 				continue
 			}
 			shown := fi
@@ -971,5 +971,33 @@ func TestLookupIdentifier(t *testing.T) {
 		if _, _, err := a.LookupIdentifier(ctx, id); !errors.Is(err, tracker.ErrForeignIdentifier) {
 			t.Fatalf("%s: %v", id, err)
 		}
+	}
+}
+
+// With state labels, a merged pull request that says "Closes #n" closes the
+// issue while it still carries the hand-off or in-progress label. It is
+// still listed there, marked closed, so the service can finish it. A closed
+// issue never shows up as work to start.
+func TestClosedIssueWithAWorkingLabelIsListedClosed(t *testing.T) {
+	h := newHub(t)
+	h.add(1, "ian", "ian", "status:Human Review", "run:linux").state = "closed"
+	h.add(2, "ian", "ian", "status:In Progress", "run:linux").state = "closed"
+	h.add(3, "ian", "ian", "status:Todo", "run:linux").state = "closed"
+	a := adapter(t, h)
+	got, err := a.FetchIssuesByStates(ctx, []string{"Human Review", "In Progress"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := byIdent(got)
+	for _, id := range []string{"GH-1", "GH-2"} {
+		if is, ok := m[id]; !ok || !is.Closed || is.Dispatchable {
+			t.Errorf("%s: %+v", id, is)
+		}
+	}
+	if m["GH-2"].State != "In Progress" {
+		t.Errorf("state %q", m["GH-2"].State)
+	}
+	if todo, _ := a.FetchIssuesByStates(ctx, []string{"Todo"}); len(todo) != 0 {
+		t.Errorf("a closed issue is listed as work to start: %+v", todo)
 	}
 }

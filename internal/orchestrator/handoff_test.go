@@ -263,3 +263,63 @@ func TestAMergeBringsThePullRequestsInReviewUpToDate(t *testing.T) {
 		t.Fatalf("writes %v", w)
 	}
 }
+
+// closedIn is a ticket the tracker reports closed while its card still
+// stands in a working column.
+func closedIn(n int, state string) issue.Issue {
+	is := todo(n)
+	is.State = state
+	is.Closed = true
+	is.Dispatchable = false
+	return is
+}
+
+// The pull request was merged ("Closes #n") while the service did not
+// follow the ticket, for instance across a restart. The card was left in
+// progress, blocked or in rework; the hand-off watch finishes it.
+func TestMergedTicketLeftInAWorkingColumnIsDone(t *testing.T) {
+	for _, state := range []string{"In Progress", "Blocked", "Rework"} {
+		e := newEnv(t, closedIn(1, state))
+		e.cfg.Tracker.DoneState = "Done"
+		r := &fakeReviews{status: map[string]ReviewStatus{"id-1": {State: ReviewMerged, PRNumber: 7}}}
+		e.o.d.Reviews = r
+		e.tick()
+		if got := e.tr.StateWrites("id-1"); len(got) != 1 || got[0] != "Done" {
+			t.Fatalf("%s: state writes = %v", state, got)
+		}
+		if len(r.deleted) != 1 || !strings.Contains(comments(e), "Pull request #7 was merged.") {
+			t.Fatalf("%s: deleted %v, comments %q", state, r.deleted, comments(e))
+		}
+		e.wantStarts(0)
+	}
+}
+
+func TestClosedTicketWithoutAMergeIsLeftAlone(t *testing.T) {
+	e := newEnv(t, closedIn(1, "In Progress"))
+	e.cfg.Tracker.DoneState = "Done"
+	r := &fakeReviews{status: map[string]ReviewStatus{"id-1": {State: ReviewClosed, PRNumber: 7}}}
+	e.o.d.Reviews = r
+	for i := 0; i < 3; i++ {
+		e.tick()
+		e.clock.advance(61 * time.Second)
+	}
+	if len(e.tr.Writes()) != 0 || r.calls != 1 {
+		t.Fatalf("writes %v, %d looks", e.tr.Writes(), r.calls)
+	}
+	e.wantStarts(0)
+}
+
+// An open ticket in progress is work going on: the merged pull request on
+// its branch may be an earlier round, so it is not finished from there.
+func TestOpenTicketInProgressIsNotSwept(t *testing.T) {
+	is := todo(1)
+	is.State = "Blocked"
+	e := newEnv(t, is)
+	e.cfg.Tracker.DoneState = "Done"
+	r := &fakeReviews{status: map[string]ReviewStatus{"id-1": {State: ReviewMerged, PRNumber: 7}}}
+	e.o.d.Reviews = r
+	e.tick()
+	if r.calls != 0 || len(e.tr.StateWrites("id-1")) != 0 {
+		t.Fatalf("calls %d, writes %v", r.calls, e.tr.StateWrites("id-1"))
+	}
+}
