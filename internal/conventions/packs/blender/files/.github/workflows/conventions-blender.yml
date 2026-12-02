@@ -14,17 +14,52 @@ jobs:
       BLENDER_VERSION: "5.0.1"
     steps:
       - uses: actions/checkout@v4
-      - name: Blender
+      - name: Blender libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgl1 libopengl0 libegl1 libsm6 libice6 libxi6 libxkbcommon0 libxrender1 libxt6 libxfixes3 libxxf86vm1
-          base="https://download.blender.org/release/Blender${BLENDER_VERSION%.*}"
+      # The download is about 1 GB; once it is in the cache, runs skip it.
+      - name: Blender from the cache
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/blender
+          key: blender-${{ env.BLENDER_VERSION }}-linux-x64
+      # download.blender.org refuses some GitHub runners (HTTP 403), so the
+      # official mirrors are tried in turn. The archive is checked against
+      # the checksum file blender.org publishes for the release.
+      - name: Blender download
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          dir="Blender${BLENDER_VERSION%.*}"
           file="blender-${BLENDER_VERSION}-linux-x64.tar.xz"
-          curl -fsSL -o "$file" "$base/$file"
-          curl -fsSL -o blender.sha256 "$base/blender-${BLENDER_VERSION}.sha256"
-          grep " $file\$" blender.sha256 | sha256sum -c -
+          sums="blender-${BLENDER_VERSION}.sha256"
+          get() {
+            for base in \
+              https://download.blender.org/release \
+              https://mirrors.ocf.berkeley.edu/blender/release \
+              https://ftp.nluug.nl/pub/graphics/blender/release \
+              https://mirror.clarkson.edu/blender/release \
+              https://ftp.halifax.rwth-aachen.de/blender/release; do
+              if curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 30 \
+                   -A "Mozilla/5.0 (X11; Linux x86_64) conventions-blender" \
+                   -o "$1" "$base/$dir/$1"; then
+                echo "got $1 from $base"; return 0
+              fi
+              echo "::warning::$base/$dir/$1 failed, trying the next mirror"
+            done
+            echo "::error::no mirror served $1"; return 1
+          }
+          get "$sums"
+          get "$file"
+          grep " $file\$" "$sums" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/blender"
           tar -xJf "$file" -C "$RUNNER_TEMP/blender" --strip-components=1
+          rm -f "$file" "$sums"
+      - name: Blender on the path
+        run: |
+          "$RUNNER_TEMP/blender/blender" --version
           echo "BLENDER=$RUNNER_TEMP/blender/blender" >> "$GITHUB_ENV"
       - name: Every generator runs, every model loads
         run: sh conventions/blender/verify.sh
