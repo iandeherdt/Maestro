@@ -3480,7 +3480,9 @@ the checks as before, and so does the last turn.
   not found or throws gives no picture and a warning in the log.
 - When a behaviour in the scene draws with IMGUI (`OnGUI`), the picture is drawn the way the
   Editor's game view draws it (its internal `EditorGUIUtility.RenderPlayModeViewCamerasInternal`,
-  looked up by reflection), so that the IMGUI is in it. Where that method is missing, fails or
+  looked up by reflection), so that the IMGUI is in it. Where textures start at the top
+  (`SystemInfo.graphicsUVStartsAtTop`: Metal, Direct3D, Vulkan) that renderer leaves the picture
+  upside down, so its rows are turned. Where that method is missing, fails or
   draws an empty picture, the cameras and canvases are drawn without IMGUI, as before, and the
   log says so once. `SHOT_IMGUI=0` switches it off, and `previews.sh` switches it off for its
   second try after the Editor crashed.

@@ -398,6 +398,10 @@ public static class MaestroShots
             var tex = new Texture2D(w, h, TextureFormat.RGB24, false);
             RenderTexture.active = rt;
             tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+            // The game view's renderer leaves the picture upside down where
+            // textures start at the top (Metal, Direct3D, Vulkan): the game
+            // view turns it when it shows it. So the picture is turned here.
+            if (SystemInfo.graphicsUVStartsAtTop) FlipRows(tex, w, h);
             tex.Apply();
             var blank = Blank(tex);
             var png = blank ? null : tex.EncodeToPNG();
@@ -425,6 +429,19 @@ public static class MaestroShots
         if (guiTold) return;
         guiTold = true;
         Debug.Log(line);
+    }
+
+    static void FlipRows(Texture2D tex, int w, int h)
+    {
+        var px = tex.GetPixels32();
+        var row = new Color32[w];
+        for (int top = 0, bottom = h - 1; top < bottom; top++, bottom--)
+        {
+            Array.Copy(px, top * w, row, 0, w);
+            Array.Copy(px, bottom * w, px, top * w, w);
+            Array.Copy(row, 0, px, bottom * w, w);
+        }
+        tex.SetPixels32(px);
     }
 
     // Whether every pixel is the same colour.
