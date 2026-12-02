@@ -1038,7 +1038,9 @@ screenshots:
 ```
 
 `previews.sh` plays each scene of the build for two seconds and draws what every camera sees,
-overlay canvases included, at 1280 by 720 (at most 6 scenes). To pick the scenes or the size, put
+overlay canvases and IMGUI (`OnGUI`) included, at 1280 by 720 (at most 6 scenes). The picture
+set-ups the agent writes are shown when it names them, or else the ones its change added; the
+set-ups of earlier tickets are never shown unnamed. To pick the scenes or the size, put
 them in front of the command: `SHOT_SCENES=Assets/Scenes/Title.unity:Assets/Scenes/Level1.unity
 SHOT_WIDTH=1920 SHOT_HEIGHT=1080 sh conventions/unity/previews.sh`. In the sandbox the pictures
 are drawn with software OpenGL, so effects that need a real graphics card can look different. With
@@ -1106,6 +1108,11 @@ screenshots:
 
 A text file in such a folder is read and limited like any other, so the secret scan still sees
 it.
+
+When the project's pictures come from another command, such as Unity's `previews.sh`, the
+service still renders the Blender generators a change touched and puts those renders first on
+the pull request, named `<generator>-<picture>`. A change that touches no generator gets the
+project's own pictures only.
 
 The Blender check builds everything into a throwaway folder, because an FBX export carries the
 time it was made and Maestro fails a check that changes files. It fails when two generators

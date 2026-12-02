@@ -4,9 +4,12 @@
 # build (or the scenes given in SHOT_SCENES, separated by ':') is played for
 # two seconds and then drawn, at most 6. SHOT_WIDTH and SHOT_HEIGHT set the
 # size, 1280 by 720 unless set. The project's picture set-ups (a class named
-# MaestroShotSetups, see MaestroShots.cs) are drawn first; SHOT_SHOW (names
-# separated by '|', from the agent's MAESTRO_SHOW lines) picks set-ups and
-# scenes.
+# MaestroShotSetups, see MaestroShots.cs) are drawn when they are named:
+# SHOT_SHOW (names separated by '|', from the agent's MAESTRO_SHOW lines)
+# picks set-ups and scenes, and when it names none that exist, SHOT_CHANGED
+# (the set-ups the change added, from the service) picks them. Without
+# either, the scenes are drawn. SHOT_IMGUI=0 leaves out
+# what the game draws with IMGUI (OnGUI).
 #
 # Unity draws with software OpenGL here, so a picture shows the layout and
 # the colours of the game, but effects that need a real graphics card can
@@ -51,10 +54,12 @@ if [ "$status" -ge 128 ]; then
     # processor it finds, which goes wrong where the processor is emulated
     # (an Intel image on an Apple Mac). Mesa's simpler renderer compiles
     # nothing, so it is tried once more with that.
-    echo "conventions: Unity crashed (exit $status); trying once more with the simpler software renderer." >&2
+    echo "conventions: Unity crashed (exit $status); trying once more with the simpler software renderer and without IMGUI." >&2
     cp "$log" "$log.first" 2>/dev/null || true
-    GALLIUM_DRIVER=softpipe LP_NATIVE_VECTOR_WIDTH=128
-    export GALLIUM_DRIVER LP_NATIVE_VECTOR_WIDTH
+    # Drawing IMGUI goes through a method of the Editor that is not made
+    # for this, so the second try draws the cameras only.
+    GALLIUM_DRIVER=softpipe LP_NATIVE_VECTOR_WIDTH=128 SHOT_IMGUI=0
+    export GALLIUM_DRIVER LP_NATIVE_VECTOR_WIDTH SHOT_IMGUI
     shoot
 fi
 if [ "$status" -ne 0 ]; then

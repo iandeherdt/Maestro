@@ -49,7 +49,10 @@ sh conventions/blender/previews.sh /tmp/p  # pictures of the generators you chan
 sh conventions/blender/verify.sh           # the checks, as the service runs them
 ```
 
-Look at the pictures before you finish: they are how you see what you made. Commit the generator
+Look at the pictures before you finish: they are how you see what you made. The service renders
+the generators you changed in the same way for the pull request, after your work passed the
+checks, and names each picture after the generator and the picture: `crate-front` for the
+picture `front.png` that `crate.py` rendered. Cite them by that name as evidence. Commit the generator
 and the files `build.sh` wrote for it (only for the generators you changed: an FBX export carries
 the time it was made, so rebuilding others changes their files for nothing).
 

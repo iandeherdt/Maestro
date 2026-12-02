@@ -3361,6 +3361,14 @@ verify step: as the sandbox user, without the agent's login, and always without 
   draws every one again as in 24.2. When the Editor or Hub's licence is missing, the pull request
   says that Unity could not be started, and the reason goes to the service's log as
   `screenshots on this machine`.
+- With the `blender` pack switched on, and unless `screenshots.command` is that pack's own
+  `previews.sh`: before the project's pictures, the step renders in the sandbox the Blender
+  generators that the change touched since the work started (`.git/maestro-base`), with the
+  pack's `previews.sh`. A change that touched no `.py` file in `ART_SOURCE` gets no renders.
+  The renders come first, at most 4 when the project's pictures follow, and what those leave of
+  the 6 is filled with more renders. Each is labelled after its file, `<generator>-<picture>`,
+  so the agent's report can cite it (Section 13.7). A failed render step is said on the pull
+  request, and its last lines go to the service's log as `blender previews failed`.
 
 The directory for the pictures is next to the repository in the workspace, so a picture is never
 committed. The step empties it first, because the agent can write there as well. Afterwards the
@@ -3454,15 +3462,28 @@ the checks as before, and so does the last turn.
   there (24.1).
 - With `command`: the things, joined with `|`, are in `SHOT_SHOW` for the command, in the
   sandbox and on this machine alike. The service checks nothing more: what the command makes of
-  them is the project's. A line break in `SHOT_SHOW` is refused.
+  them is the project's. A line break in `SHOT_SHOW` is refused. The service also reads its own
+  diff since the work started for picture set-ups the change added (static methods without
+  parameters on the added lines of a file named `MaestroShotSetups*.cs`, at most 20) and passes
+  them, joined with `|`, as `SHOT_CHANGED`. When the agent named nothing, they are `SHOT_SHOW`
+  too.
 - The Unity pack's `previews.sh` reads `SHOT_SHOW` as names of picture set-ups and scenes. A
   set-up is a static method without parameters of a class named `MaestroShotSetups` in the
   project. It plays the first scene, calls the method two seconds after play mode started,
   and takes the picture one second later, or after the seconds the method returns as a number
   (at most 20). The picture is named after the method. Names are compared by their letters and
-  digits, ignoring case, and a scene by its file name. Without `SHOT_SHOW`, or when it names
-  nothing there is, every set-up is shown and then every scene, at most 6. A set-up that is not
-  found or throws gives no picture and a warning in the log.
+  digits, ignoring case, and a scene by its file name; a name that matches none exactly matches
+  the set-ups and scenes whose name holds it or that it holds (at least 4 letters or digits).
+  When `SHOT_SHOW` names nothing there is, the set-ups in `SHOT_CHANGED` are shown; when that
+  names none either, only the scenes, at most 6. The set-ups that earlier changes wrote are
+  never shown unnamed: they would give every pull request the same pictures. A set-up that is
+  not found or throws gives no picture and a warning in the log.
+- When a behaviour in the scene draws with IMGUI (`OnGUI`), the picture is drawn the way the
+  Editor's game view draws it (its internal `EditorGUIUtility.RenderPlayModeViewCamerasInternal`,
+  looked up by reflection), so that the IMGUI is in it. Where that method is missing, fails or
+  draws an empty picture, the cameras and canvases are drawn without IMGUI, as before, and the
+  log says so once. `SHOT_IMGUI=0` switches it off, and `previews.sh` switches it off for its
+  second try after the Editor crashed.
 
 ## 25. Assistant Interface
 

@@ -206,10 +206,13 @@ func (h *fakeHost) Unity(_ context.Context, editor, key, head, script string) (h
 	return h.res, h.err
 }
 
-func (h *fakeHost) Shots(_ context.Context, editor, key, head, command, show string, maxBytes int) (hostcheck.Result, []hostcheck.Picture, error) {
+func (h *fakeHost) Shots(_ context.Context, editor, key, head, command, show, changed string, maxBytes int) (hostcheck.Result, []hostcheck.Picture, error) {
 	call := "shots|" + editor + "|" + key + "|" + head + "|" + command
 	if show != "" {
 		call += "|" + show
+	}
+	if changed != "" {
+		call += "|changed:" + changed
 	}
 	h.calls = append(h.calls, call)
 	return h.res, h.pics, h.err
