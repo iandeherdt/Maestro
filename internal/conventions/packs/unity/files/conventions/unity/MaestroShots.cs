@@ -6,7 +6,10 @@
 // when it starts (menus, the level, the player) is there, and then every
 // camera is drawn into one picture. Canvases that draw over the screen are
 // drawn by the last camera for that moment, because a camera on its own
-// leaves them out.
+// leaves them out. When the game draws with IMGUI (OnGUI), the picture is
+// drawn the way the Editor's game view draws it, so that the IMGUI text is
+// in it too; where that cannot be done, the cameras are drawn as before and
+// the log says so.
 //
 // A picture of the first frame rarely shows what a change is about, so the
 // project can set up its own pictures: every static method without
@@ -17,7 +20,10 @@
 // at most 20). The method can load a level, place the player, open a menu or
 // start a coroutine on an object of the game. The picture is named after the
 // method. SHOT_SHOW (names separated by '|') picks the methods and scenes to
-// show; without it every set-up is shown before the plain scenes.
+// show. When it names none that exist, SHOT_CHANGED does: the set-ups that
+// the change added, as the service found them in its diff. When neither
+// names one, only the plain scenes are shown: the set-ups that earlier
+// changes wrote would show the same pictures on every pull request.
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
@@ -120,29 +126,56 @@ public static class MaestroShots
     {
         var scenes = Scenes().ToList();
         if (scenes.Count == 0) return new string[0];
-        var show = (Environment.GetEnvironmentVariable("SHOT_SHOW") ?? "")
-            .Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries)
-            .Select(s => Key(Path.GetFileNameWithoutExtension(s.Trim()))).Where(k => k != "").ToList();
-        var setups = Setups().Select(m => new { key = Key(m.Name), line = "setup\t" + scenes[0] + "\t" + m.DeclaringType.AssemblyQualifiedName + "\t" + m.Name }).ToList();
-        var plain = scenes.Select(p => new { key = Key(Path.GetFileNameWithoutExtension(p)), line = "scene\t" + p }).ToList();
-        var jobs = new List<string>();
-        if (show.Count > 0)
+        var setups = Setups().Select(m => new Job { key = Key(m.Name), line = "setup\t" + scenes[0] + "\t" + m.DeclaringType.AssemblyQualifiedName + "\t" + m.Name }).ToList();
+        var plain = scenes.Select(p => new Job { key = Key(Path.GetFileNameWithoutExtension(p)), line = "scene\t" + p }).ToList();
+        var all = setups.Concat(plain).ToList();
+        var show = Names("SHOT_SHOW");
+        var jobs = Matching(all, show);
+        if (jobs.Count == 0 && show.Count > 0)
+            Debug.LogWarning("MaestroShots: no set-up or scene is named " + string.Join(", ", show.ToArray()));
+        if (jobs.Count == 0)
         {
-            // What the change is about, in the order given.
-            foreach (var k in show)
-            {
-                jobs.AddRange(setups.Where(j => j.key == k).Select(j => j.line));
-                jobs.AddRange(plain.Where(j => j.key == k).Select(j => j.line));
-            }
-            jobs = jobs.Distinct().ToList();
+            var changed = Names("SHOT_CHANGED");
+            jobs = Matching(setups, changed);
+            if (jobs.Count > 0) Debug.Log("MaestroShots: showing the set-ups this change added");
         }
         if (jobs.Count == 0)
         {
-            if (show.Count > 0) Debug.LogWarning("MaestroShots: nothing is named " + string.Join(", ", show.ToArray()) + "; showing every set-up and scene");
-            jobs.AddRange(setups.Select(j => j.line));
-            jobs.AddRange(plain.Select(j => j.line));
+            if (setups.Count > 0) Debug.Log("MaestroShots: no set-up was named; showing the scenes only");
+            jobs = plain.Select(j => j.line).ToList();
         }
         return jobs.Take(MaxPictures);
+    }
+
+    class Job
+    {
+        public string key;
+        public string line;
+    }
+
+    // The names in an environment variable, separated by '|', as keys.
+    static List<string> Names(string variable)
+    {
+        return (Environment.GetEnvironmentVariable(variable) ?? "")
+            .Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => Key(Path.GetFileNameWithoutExtension(s.Trim()))).Where(k => k != "").Distinct().ToList();
+    }
+
+    // The jobs that names pick, in the order of the names. A name picks the
+    // job with that name; one that picks none picks the jobs whose name
+    // holds it, or that it holds ("HUD banner" for HudBanner,
+    // "1-HudBanner" for HudBanner).
+    static List<string> Matching(List<Job> jobs, List<string> names)
+    {
+        var picked = new List<string>();
+        foreach (var k in names)
+        {
+            var hit = jobs.Where(j => j.key == k).ToList();
+            if (hit.Count == 0 && k.Length >= 4)
+                hit = jobs.Where(j => j.key.Length >= 4 && (j.key.Contains(k) || k.Contains(j.key))).ToList();
+            picked.AddRange(hit.Select(j => j.line));
+        }
+        return picked.Distinct().ToList();
     }
 
     // A name as it is compared: letters and digits only, in lower case.
@@ -315,6 +348,97 @@ public static class MaestroShots
     }
 
     static byte[] Picture(int w, int h)
+    {
+        if (Environment.GetEnvironmentVariable("SHOT_IMGUI") != "0" && DrawsImgui())
+        {
+            var withGui = PictureWithGui(w, h);
+            if (withGui != null) return withGui;
+        }
+        return CamerasPicture(w, h);
+    }
+
+    // Whether a behaviour that is running draws with IMGUI. A camera does
+    // not draw IMGUI: only the game view does, after the cameras.
+    static bool DrawsImgui()
+    {
+        foreach (var b in UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
+        {
+            if (b == null || !b.isActiveAndEnabled) continue;
+            for (var t = b.GetType(); t != null && t != typeof(MonoBehaviour); t = t.BaseType)
+                if (t.GetMethod("OnGUI", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null) != null)
+                    return true;
+        }
+        return false;
+    }
+
+    static bool guiTold;
+
+    // The picture as the Editor's game view draws it: every camera, the
+    // canvases over the screen and then IMGUI. The Editor has no public way
+    // to do this, so its own method is looked up; null when it is not there,
+    // fails or draws nothing, and the cameras are drawn without IMGUI.
+    static byte[] PictureWithGui(int w, int h)
+    {
+        var render = typeof(EditorGUIUtility).GetMethod("RenderPlayModeViewCamerasInternal", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        var p = render == null ? null : render.GetParameters();
+        if (p == null || p.Length != 5 || p[0].ParameterType != typeof(RenderTexture) || p[1].ParameterType != typeof(int) ||
+            p[2].ParameterType != typeof(Vector2) || p[3].ParameterType != typeof(bool) || p[4].ParameterType != typeof(bool))
+        {
+            Tell("MaestroShots: this Editor cannot draw IMGUI into a picture; the pictures show the cameras and canvases only");
+            return null;
+        }
+        var rt = RenderTexture.GetTemporary(w, h, 24, RenderTextureFormat.ARGB32);
+        var before = RenderTexture.active;
+        try
+        {
+            RenderTexture.active = rt;
+            GL.Clear(true, true, Color.black);
+            // The mouse far off the screen, so nothing shows a hover.
+            render.Invoke(null, new object[] { rt, 0, new Vector2(-10000, -10000), false, true });
+            var tex = new Texture2D(w, h, TextureFormat.RGB24, false);
+            RenderTexture.active = rt;
+            tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+            tex.Apply();
+            var blank = Blank(tex);
+            var png = blank ? null : tex.EncodeToPNG();
+            UnityEngine.Object.DestroyImmediate(tex);
+            if (blank) Tell("MaestroShots: drawing with IMGUI gave an empty picture; the pictures show the cameras and canvases only");
+            else Tell("MaestroShots: drew the pictures with IMGUI");
+            return png;
+        }
+        catch (Exception e)
+        {
+            var inner = e is TargetInvocationException && e.InnerException != null ? e.InnerException : e;
+            Tell("MaestroShots: IMGUI could not be drawn (" + inner.GetType().Name + ": " + inner.Message + "); the pictures show the cameras and canvases only");
+            return null;
+        }
+        finally
+        {
+            RenderTexture.active = before;
+            RenderTexture.ReleaseTemporary(rt);
+        }
+    }
+
+    // Said once per run of the Editor, not once per picture.
+    static void Tell(string line)
+    {
+        if (guiTold) return;
+        guiTold = true;
+        Debug.Log(line);
+    }
+
+    // Whether every pixel is the same colour.
+    static bool Blank(Texture2D tex)
+    {
+        var px = tex.GetPixels32();
+        if (px.Length == 0) return true;
+        var first = px[0];
+        for (var i = 1; i < px.Length; i += 7)
+            if (px[i].r != first.r || px[i].g != first.g || px[i].b != first.b) return false;
+        return true;
+    }
+
+    static byte[] CamerasPicture(int w, int h)
     {
         var cameras = UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None)
             .Where(c => c.enabled && c.gameObject.activeInHierarchy && c.targetTexture == null)

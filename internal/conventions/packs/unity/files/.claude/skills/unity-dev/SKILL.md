@@ -53,7 +53,9 @@ MAESTRO_SHOW: FirstLevelWithEnemy
 The method runs in play mode, so it can load a scene, press the start button of the menu
 (`button.onClick.Invoke()`), move the player or the camera, or start a coroutine on an object of
 the game. Keep the set-ups the project already has; they are shown only when named. A scene
-can be named too (`MAESTRO_SHOW: Level1`). With `MAESTRO_STATUS: check` you see the pictures
+can be named too (`MAESTRO_SHOW: Level1`). When you name none, or none of your names exists,
+the set-ups your change added are shown, and otherwise only the scenes: never the set-ups of
+earlier tickets. What the game draws with IMGUI (`OnGUI`) is in the pictures too. With `MAESTRO_STATUS: check` you see the pictures
 before you finish, and `Logs/maestro-shots.log` says why a set-up failed.
 
 ## How to work

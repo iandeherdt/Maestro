@@ -40,7 +40,7 @@ type HostChecks interface {
 	Unity(ctx context.Context, editor, key, head, script string) (hostcheck.Result, error)
 	// Shots runs the screenshots command there too: the Editor for Linux
 	// in the sandbox crashes where it runs emulated.
-	Shots(ctx context.Context, editor, key, head, command, show string, maxBytes int) (hostcheck.Result, []hostcheck.Picture, error)
+	Shots(ctx context.Context, editor, key, head, command, show, changed string, maxBytes int) (hostcheck.Result, []hostcheck.Picture, error)
 	Forget(key string)
 }
 
