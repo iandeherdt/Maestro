@@ -1,0 +1,56 @@
+{
+  "name": "itch",
+  "title": "Publishing to itch.io with butler (Unity, for the browser)",
+  "applies": "A Unity project with the unity pack, whose game is published on itch.io as a web (WebGL) build. The itch.io page and channel are named in conventions/itch/settings.sh.",
+  "rules": [
+    {
+      "id": "settings",
+      "rule": "The itch.io target in conventions/itch/settings.sh is empty (publishing is off) or a user/game name, the channel is one plain word, and the build folder stays inside the repository.",
+      "enforced_by": ["conventions/itch/verify.sh"],
+      "where": ["verify", "ci"]
+    },
+    {
+      "id": "build-from-main",
+      "rule": "What itch.io shows is built by CI from a commit on the main branch, never uploaded from a workspace of the agent.",
+      "enforced_by": [".github/workflows/conventions-itch.yml (the publish job runs on pushes to main only)", "butler push"],
+      "where": ["ci"]
+    },
+    {
+      "id": "web-build",
+      "rule": "The web build is compressed with gzip and carries the decompression fallback, so it plays on itch.io, whose server does not mark the files as compressed.",
+      "enforced_by": ["conventions/itch/MaestroItchBuild.cs, which sets both for the build only"],
+      "where": ["ci"]
+    },
+    {
+      "id": "key-stays",
+      "rule": "The butler API key is a repository secret given to the upload step in CI only, never to the agent, the sandbox or the build.",
+      "enforced_by": ["GitHub Actions secrets (BUTLER_API_KEY)", "the secret scan of the Maestro service"],
+      "where": ["ci", "service"]
+    },
+    {
+      "id": "rules-stay",
+      "rule": "The agent cannot change these rules, the settings, the scripts that build and upload, or the CI workflows.",
+      "enforced_by": ["the diff policy of the Maestro service (protected paths)"],
+      "where": ["service"]
+    }
+  ],
+  "protect": [
+    "conventions/**"
+  ],
+  "hosts": [],
+  "prepare": "sh conventions/itch/check.sh",
+  "verify": "sh conventions/itch/verify.sh",
+  "check": "conventions-itch",
+  "gitignore": ["Builds/"],
+  "after_apply": [
+    "On itch.io, make the game's page (Dashboard, Create new project) with Kind of project: HTML, and save it as a draft.",
+    "Name the page and store an API key, in the game's folder: maestro itch set https://USER.itch.io/GAME, then maestro itch key (it offers to add the key to GitHub as the secret BUTLER_API_KEY).",
+    "The upload job also needs the repository secret UNITY_LICENSE (see the comment at the top of .github/workflows/conventions-unity.yml).",
+    "Check everything an upload needs: maestro itch test. Build and upload from this machine once: maestro itch test --upload (needs Unity's Web Build Support module).",
+    "After the first upload, open the game's Edit page on itch.io once: tick 'This file will be played in the browser' on the html5 upload, set the viewport size, and publish the page."
+  ],
+  "requires": {
+    "path": "ProjectSettings/ProjectVersion.txt",
+    "hint": "The itch pack builds a Unity project, with the unity pack's scripts. Make the Unity project first, then apply both: maestro conventions apply unity itch"
+  }
+}
