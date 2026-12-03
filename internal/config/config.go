@@ -37,6 +37,7 @@ type Config struct {
 	Screenshots Screenshots
 	Design      Design
 	Review      Review
+	Visual      VisualReview
 	Unity       Unity
 	Publish     Publish
 	Policy      Policy
@@ -197,6 +198,30 @@ type Review struct {
 	Rubric string
 }
 
+// VisualReview is the independent review of the work's screenshots (SPEC
+// 13.8): a fresh agent session that did not build the work judges the
+// service's pictures against the ticket. Unlike the self-review, its
+// verdict is acted on: a failing review goes back to the building agent,
+// and a pull request that still fails says so at its top.
+type VisualReview struct {
+	// Enabled reviews every attempt that has screenshots. A ticket
+	// labelled visual-review:off is not reviewed.
+	Enabled bool
+	// Model is the reviewer's model; empty means claude.model.
+	Model string
+	// Rounds is how many reviews an attempt may have. A failing review
+	// before the last goes back to the building agent.
+	Rounds int64
+	// MinScore is the lowest score (1 to 5) that passes.
+	MinScore int64
+	// Rubric is the operator's own criteria for the reviewer, one a line,
+	// judged after the ticket's.
+	Rubric string
+}
+
+// VisualReviewOffLabel switches the visual review off for one ticket.
+const VisualReviewOffLabel = "visual-review:off"
+
 // MaxRubricBytes caps review.rubric.
 const MaxRubricBytes = 4000
 
@@ -353,6 +378,7 @@ func Build(def *workflow.Definition, opt Options) (*Config, error) {
 	b.screenshots(root.sub("screenshots"))
 	b.design(root.sub("design"))
 	b.review(root.sub("review"))
+	b.visualReview(root.sub("visual_review"))
 	b.publish(root.sub("publish"))
 	b.policy(root.sub("policy"))
 	b.budget(root.sub("budget"))
@@ -985,6 +1011,25 @@ func (b *builder) design(s *section) {
 	}
 	if !designFolderRE.MatchString(d.Folder) || d.Folder != path.Clean(d.Folder) || strings.Contains(d.Folder, "..") {
 		b.fail("design.folder", "%q is not a folder in the repository, written like design or docs/design", d.Folder)
+	}
+}
+
+func (b *builder) visualReview(s *section) {
+	v := &b.cfg.Visual
+	v.Enabled = s.boolean("enabled", true)
+	v.Model = strings.TrimSpace(s.str("model", ""))
+	v.Rounds = b.positive("visual_review.rounds", s.integer("rounds", 2))
+	v.MinScore = s.integer("min_score", 4)
+	v.Rubric = strings.TrimSpace(s.str("rubric", ""))
+	b.strict(s)
+	if v.MinScore < 1 || v.MinScore > 5 {
+		b.fail("visual_review.min_score", "must be between 1 and 5")
+	}
+	if v.Rounds > 5 {
+		b.fail("visual_review.rounds", "must be at most 5")
+	}
+	if len(v.Rubric) > MaxRubricBytes {
+		b.fail("visual_review.rubric", "is longer than %d bytes", MaxRubricBytes)
 	}
 }
 

@@ -205,6 +205,8 @@ type Verify struct {
 	Passed      bool
 	Pictures    []DesignPicture
 	PictureNote string
+	// Visual is a failing independent review (ReasonVisualReview).
+	Visual *VisualFindings
 }
 
 // checkLimit is worker.MaxChecks, which this package cannot import.
@@ -268,6 +270,13 @@ func (b *Builder) Continuation(turn, maxTurns int, reason string, v *Verify) (st
 			"Say it now: one line \"MAESTRO_SHOW: <thing>\" per picture, at most 6, each showing what you built. For a website, the pages you changed (\"MAESTRO_SHOW: /pricing\" or \"MAESTRO_SHOW: docs/guide.html\"). " +
 			"For a game, a picture set-up you write and commit that brings the game to where your change is visible, as the project's skills describe, and its name. " +
 			"If nothing you changed can be seen, end with \"MAESTRO_SHOW: none\". Then end with MAESTRO_STATUS: done.")
+	case ReasonVisualReview:
+		if v == nil {
+			return "", fmt.Errorf("visual review missing")
+		}
+		if err := b.visualFindings(&out, v.Visual); err != nil {
+			return "", err
+		}
 	default:
 		return "", fmt.Errorf("unknown continuation reason %q", reason)
 	}

@@ -99,6 +99,9 @@ func newUUID() (string, error) {
 
 var sessionRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
+// ReadOnlyDisallowed are the tools a read-only turn does not get.
+var ReadOnlyDisallowed = []string{"Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task"}
+
 // Args builds the argument vector of one turn (SPEC 10.1). Every flag is
 // passed on every turn: the CLI does not restore them on resume.
 func Args(c config.Claude, sessionID string, resume bool) []string {
@@ -260,6 +263,11 @@ func (r *Runner) runTurn(ctx context.Context, t worker.Turn, onEvent func(orches
 	c := cfg.Claude
 	if t.Model != "" {
 		c.Model = t.Model
+	}
+	if t.ReadOnly {
+		// A reviewer only looks (SPEC 13.8): every tool that changes a
+		// file or runs a command is taken away, on top of the operator's.
+		c.DisallowedTools = append(append([]string(nil), c.DisallowedTools...), ReadOnlyDisallowed...)
 	}
 	id, resume := t.ResumeSessionID, t.ResumeSessionID != ""
 	if !resume {

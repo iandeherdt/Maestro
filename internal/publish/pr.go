@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"github.com/iandeherdt/Maestro/internal/assess"
+	"github.com/iandeherdt/Maestro/internal/judge"
 	"github.com/iandeherdt/Maestro/internal/tracker"
 )
 
@@ -58,6 +59,10 @@ type Proof struct {
 	// Assessment is the agent's report on its own work, with what the
 	// service found of its evidence. Nil when self-review is off.
 	Assessment *assess.Assessment
+	// Visual is the independent review of the screenshots (SPEC 13.8),
+	// and VisualMinScore the score it needed. Nil when none ran.
+	Visual         *judge.Review
+	VisualMinScore int
 }
 
 // body builds the pull request description from a fixed template. Nothing
@@ -66,6 +71,10 @@ func body(closes string, flags []flagLine, p Proof, summary string) string {
 	var b strings.Builder
 	if closes != "" {
 		b.WriteString(closes + "\n\n")
+	}
+	if r := p.Visual; r != nil && r.Note == "" && !r.Passed(p.VisualMinScore) {
+		fmt.Fprintf(&b, "> [!WARNING]\n> **The independent visual review did not pass** (score %d of 5, %d needed, after %d review(s)). "+
+			"Look at the screenshots and the review below before merging.\n\n", r.Score, p.VisualMinScore, r.Round)
 	}
 	b.WriteString("## Review flags\n\n")
 	if len(flags) == 0 {
@@ -92,8 +101,12 @@ func body(closes string, flags []flagLine, p Proof, summary string) string {
 	if len(p.Screenshots) > 0 || p.ScreenshotNote != "" {
 		b.WriteString("\n## Screenshots\n\n")
 		if len(p.Screenshots) > 0 {
-			b.WriteString("Taken by the service after the checks passed, from the commits in this pull request. " +
-				"They show what the code draws; nobody has judged them yet.\n")
+			b.WriteString("Taken by the service after the checks passed, from the commits in this pull request. ")
+			if p.Visual != nil && p.Visual.Note == "" {
+				b.WriteString("They show what the code draws; the independent visual review below judged them.\n")
+			} else {
+				b.WriteString("They show what the code draws; nobody has judged them yet.\n")
+			}
 		}
 		for i, s := range p.Screenshots {
 			fmt.Fprintf(&b, "\n%s\n\n![Screenshot %d](%s)\n", code(s.caption), i+1, s.url)
@@ -104,6 +117,10 @@ func body(closes string, flags []flagLine, p Proof, summary string) string {
 			}
 			b.WriteString(p.ScreenshotNote + "\n")
 		}
+	}
+	if p.Visual != nil {
+		b.WriteString("\n## Independent visual review\n\n")
+		visual(&b, p.Visual, p.VisualMinScore)
 	}
 	if p.Assessment != nil {
 		b.WriteString("\n## Self-assessment (not verified)\n\n")
@@ -193,4 +210,44 @@ func upper(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// visual writes the independent reviewer's judgement of the screenshots.
+// The criteria are the ticket's or the operator's; the reasons and
+// findings are the reviewer's. Both appear only as inline code.
+func visual(b *strings.Builder, r *judge.Review, minScore int) {
+	if r.Note != "" {
+		b.WriteString(r.Note + "\n")
+		return
+	}
+	verdict := "did not pass"
+	if r.Passed(minScore) {
+		verdict = "passed"
+	}
+	fmt.Fprintf(b, "A separate agent session that did not build this work looked at the screenshots above and %s: "+
+		"score %d of 5 (%d needed), review %d.\n\n", verdict, r.Score, minScore, r.Round)
+	judged := map[int]judge.Item{}
+	for _, it := range r.Items {
+		judged[it.N] = it
+	}
+	for i, c := range r.Criteria {
+		it, ok := judged[i+1]
+		mark := "not judged"
+		if ok && it.Pass {
+			mark = "pass"
+		} else if ok {
+			mark = "**fail**"
+		}
+		fmt.Fprintf(b, "%d. %s: %s", i+1, code(c), mark)
+		if ok && it.Reason != "" {
+			b.WriteString(" — " + code(it.Reason))
+		}
+		b.WriteString("\n")
+	}
+	if len(r.Findings) > 0 {
+		b.WriteString("\nOther findings:\n\n")
+		for _, f := range r.Findings {
+			b.WriteString("- " + code(f) + "\n")
+		}
+	}
 }

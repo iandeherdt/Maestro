@@ -97,6 +97,10 @@ func TestDefaults(t *testing.T) {
 	eq("agent.max_concurrent_agents", c.Agent.MaxConcurrentAgents, int64(1))
 	eq("agent.max_turns", c.Agent.MaxTurns, int64(8))
 	eq("agent.max_retry_backoff_ms", c.Agent.MaxRetryBackoffMS, int64(300000))
+	eq("visual_review.enabled", c.Visual.Enabled, true)
+	eq("visual_review.rounds", c.Visual.Rounds, int64(2))
+	eq("visual_review.min_score", c.Visual.MinScore, int64(4))
+	eq("visual_review.model", c.Visual.Model, "")
 	eq("claude.command", c.Claude.Command, "claude")
 	eq("claude.model", c.Claude.Model, "opus")
 	eq("claude.planning_model", c.Claude.PlanningModel, "")
@@ -284,6 +288,9 @@ func TestInvalid(t *testing.T) {
 		{"unknown host", with("repo: owner/repo", "repo: owner/repo\n  host: bitbucket", ""), "workspace.host"},
 		{"host url with github", with("repo: owner/repo", "repo: owner/repo\n  host_url: https://example.org", ""), "workspace.host_url"},
 		{"zero hook timeout", minimal + "hooks:\n  timeout_ms: 0\n", "hooks.timeout_ms"},
+		{"visual score above 5", minimal + "visual_review:\n  min_score: 6\n", "visual_review.min_score"},
+		{"no visual rounds", minimal + "visual_review:\n  rounds: 0\n", "visual_review.rounds"},
+		{"unknown visual key", minimal + "visual_review:\n  strict: true\n", "visual_review.strict"},
 		{"zero max turns", minimal + "agent:\n  max_turns: 0\n", "agent.max_turns"},
 		{"non-integer max turns", minimal + "agent:\n  max_turns: many\n", "agent.max_turns"},
 		{"shell in claude command", minimal + "claude:\n  command: 'claude; rm -rf /'\n", "claude.command"},
