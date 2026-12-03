@@ -7,11 +7,15 @@ set -eu
 cd "$(dirname "$0")/../.."
 . conventions/itch/env.sh
 itch_settings
+itch_release_check
 for f in conventions/itch/build.sh conventions/itch/push.sh conventions/itch/MaestroItchBuild.cs conventions/unity/env.sh; do
     [ -f "$f" ] || { echo "conventions: $f is missing. Run \`maestro conventions apply unity itch\` again." >&2; exit 1; }
 done
 if [ -z "$ITCH_TARGET" ]; then
-    echo "itch: publishing is off (ITCH_TARGET is empty in conventions/itch/settings.sh)."
+    echo "itch: no page to release to (ITCH_TARGET is empty in conventions/itch/settings.sh)."
 else
-    echo "itch: main is uploaded to $ITCH_TARGET:$ITCH_CHANNEL."
+    echo "itch: releases go to $ITCH_TARGET:$ITCH_CHANNEL; merges to main are not uploaded."
+fi
+if [ -f ITCH_RELEASE ]; then
+    echo "itch: ITCH_RELEASE asks for version $(itch_release_version); a merge to main that changes it releases it."
 fi

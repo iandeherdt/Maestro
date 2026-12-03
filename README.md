@@ -1078,10 +1078,19 @@ workspace as pointer files.
 
 ### Publishing to itch.io
 
-The `itch` pack puts a Unity game on [itch.io](https://itch.io), playable in the browser. On every
-push to main, CI builds the game for WebGL and uploads it with
-[butler](https://itchio.itch.io/butler), itch.io's command line uploader. An upload whose files
-did not change is skipped, and the version shown on itch.io is the commit.
+The `itch` pack puts a Unity game on [itch.io](https://itch.io), playable in the browser. CI
+builds the game for WebGL and uploads it with [butler](https://itchio.itch.io/butler), itch.io's
+command line uploader, when you release it. Merges to main are not uploaded. A release is any of:
+
+- **A ticket.** "Release the game to itch.io" on the board: the agent's pull request sets the
+  file `ITCH_RELEASE` (first line the version, then notes), with the skill `itch-release`. Your
+  merge is the release: a merge to main that changes `ITCH_RELEASE` uploads that version.
+- **The command line:** `maestro itch release 1.2.0`, in the game's folder (with `gh`).
+- **The Actions page:** the workflow `conventions-itch`, Run workflow, with a version.
+- **A tag** such as `v1.2.0`, pushed to GitHub.
+
+An upload whose files did not change is skipped. The agent cannot release by itself: it cannot
+push tags, start workflows or change them, and its pull request waits for your merge.
 
 `maestro new` asks about it for a Unity game: it adds the pack, asks for the page and the API
 key, checks both with itch.io, and adds the key to the repository as a secret. For a game that is
@@ -1093,6 +1102,7 @@ maestro itch key                               # stores an API key here, checks 
 maestro itch test                              # everything an upload needs, without uploading
 maestro itch test --upload                     # then builds here and uploads (Unity with Web Build Support)
 maestro itch test --upload --target you/test   # one upload to another page, such as a test page
+maestro itch release 1.2.0                     # CI builds main and uploads it, as version 1.2.0
 maestro conventions enable itch                # the service checks the settings before it pushes
 ```
 
@@ -1112,7 +1122,7 @@ What only you can do, once:
    `maestro unity activate`. It sets the repository secret `UNITY_LICENSE` to Maestro's licence,
    packed into one value, and the workflows run Unity with the sandbox's hostname and machine id,
    which the licence is bound to. (The contents of an activated `Unity_lic.ulf` work too.)
-3. After the first upload, open the page's Edit screen once: tick "This file will be played in the
+3. After the first release, open the page's Edit screen once: tick "This file will be played in the
    browser" on the `html5` upload, set the viewport size (the game's resolution), and publish.
 
 The scenes are those of the build's scene list (File > Build Profiles), so commit

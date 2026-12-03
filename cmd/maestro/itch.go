@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -31,6 +32,10 @@ const itchUsage = `usage:
   maestro itch test --upload         then build the game for the browser here and upload it
         [--target USER/GAME]         (needs Unity with Web Build Support); --target and
         [--channel NAME]             --channel send this one upload elsewhere, such as a test page
+  maestro itch release [VERSION]     release the game: CI builds main and uploads it to the
+        [--ref BRANCH]               page, shown as VERSION (needs the gh command). Merges to
+                                     main are not uploaded otherwise; a ticket can ask for a
+                                     release too, its pull request sets ITCH_RELEASE
   maestro itch remove                delete the stored key
 
 All of them take --to DIR, the checkout of the game (default: the current
@@ -94,6 +99,7 @@ func runItch(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	channel := fl.String("channel", "", "the channel")
 	target := fl.String("target", "", "the page, for one upload")
 	upload := fl.Bool("upload", false, "build and upload")
+	ref := fl.String("ref", "main", "the branch to release")
 	var words []string
 	for {
 		if err := fl.Parse(args); err != nil {
@@ -139,6 +145,12 @@ func runItch(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 0
 		}
 		return c.upload(ctx, *target, *channel)
+	case verb == "release" && len(words) <= 2:
+		version := ""
+		if len(words) == 2 {
+			version = words[1]
+		}
+		return c.release(version, *ref)
 	case verb == "set" && len(words) == 2:
 		return c.set(ctx, words[1], *channel)
 	case verb == "key" && len(words) == 1:
@@ -431,5 +443,46 @@ func (c *itchCmd) upload(ctx context.Context, target, channel string) int {
 		fmt.Fprintln(c.err, "The build or the upload failed; the reason is above.")
 		return 1
 	}
+	return 0
+}
+
+var versionRE = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+){0,3}([.+-][A-Za-z0-9.]+)?$`)
+var refRE = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,100}$`)
+
+// release starts the conventions-itch workflow by hand: CI builds the
+// branch and uploads it to the page as the version.
+func (c *itchCmd) release(version, ref string) int {
+	if version != "" && !versionRE.MatchString(version) {
+		return report(c.err, explain("%q is not a version; write it like 1.2.0", version))
+	}
+	if !refRE.MatchString(ref) || strings.HasPrefix(ref, "-") {
+		return report(c.err, explain("%q is not a branch", ref))
+	}
+	repo := c.repo()
+	if repo == "" {
+		return report(c.err, explain("%s has no GitHub remote. Run this in a checkout of the game, or pass --to DIR.", c.dir))
+	}
+	if s, err := itch.ReadSettings(c.dir); err != nil || s.Target == "" {
+		fmt.Fprintln(c.out, "Note: this checkout names no itch.io page; the release uses the settings on "+ref+".")
+	}
+	args := []string{"workflow", "run", "conventions-itch.yml", "--repo", repo, "--ref", ref}
+	if version != "" {
+		args = append(args, "-f", "version="+version)
+	}
+	out, err := ghCommand("", args...)
+	if errors.Is(err, errNoGH) {
+		return report(c.err, explain("the gh command is not installed (brew install gh, then gh auth login). "+
+			"Or release from the Actions page: https://github.com/%s/actions/workflows/conventions-itch.yml, Run workflow", repo))
+	}
+	if err != nil {
+		fmt.Fprintf(c.err, "gh could not start the release: %s\n", plain(out, 300))
+		return 1
+	}
+	shown := version
+	if shown == "" {
+		shown = "the commit"
+	}
+	fmt.Fprintf(c.out, "Releasing %s of %s to itch.io, shown as %s. CI builds it and uploads it in about 15 minutes:\n", ref, repo, shown)
+	fmt.Fprintf(c.out, "  https://github.com/%s/actions/workflows/conventions-itch.yml\n", repo)
 	return 0
 }

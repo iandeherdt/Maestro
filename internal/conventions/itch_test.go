@@ -50,8 +50,8 @@ func TestItchSettings(t *testing.T) {
 		ok       bool
 		want     string
 	}{
-		{"", true, "publishing is off"},
-		{"ITCH_TARGET=ian/my-game\n", true, "uploaded to ian/my-game:html5"},
+		{"", true, "no page to release to"},
+		{"ITCH_TARGET=ian/my-game\n", true, "releases go to ian/my-game:html5"},
 		{"ITCH_TARGET=ian/my_game\nITCH_CHANNEL=web-beta\n", true, "ian/my_game:web-beta"},
 		{"ITCH_TARGET=my-game\n", false, "must be USER/GAME"},
 		{"ITCH_TARGET=https://ian.itch.io/my-game\n", false, "must be USER/GAME"},
@@ -65,6 +65,18 @@ func TestItchSettings(t *testing.T) {
 		out, err := runIn(dir, nil, "sh", "conventions/itch/verify.sh")
 		if (err == nil) != c.ok || !strings.Contains(out, c.want) {
 			t.Errorf("settings %q: err %v, output:\n%s", c.settings, err, out)
+		}
+	}
+	// ITCH_RELEASE starts with a version.
+	for content, ok := range map[string]bool{"1.2.0\n\nNew levels.\n": true, "\n  v0.3\n": true, "1.2.0-beta.1\n": true, "soon\n": false, "1.2; rm -rf /\n": false} {
+		dir := itchCheckout(t, "")
+		os.WriteFile(filepath.Join(dir, "ITCH_RELEASE"), []byte(content), 0o644)
+		out, err := runIn(dir, nil, "sh", "conventions/itch/verify.sh")
+		if (err == nil) != ok {
+			t.Errorf("ITCH_RELEASE %q: err %v\n%s", content, err, out)
+		}
+		if ok && !strings.Contains(out, "asks for version") {
+			t.Errorf("ITCH_RELEASE %q:\n%s", content, out)
 		}
 	}
 	// The unity pack's scripts are needed for the build.
