@@ -171,7 +171,7 @@ func TestItchSetKeyAndTest(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "is limited to wharf") {
 		t.Fatalf("a scoped key: exit %d:\n%s", code, out)
 	}
-	code, out = itchRun(t, "", append([]string{"test"}, flags...)...)
+	_, out = itchRun(t, "", append([]string{"test"}, flags...)...)
 	if !strings.Contains(out, "ok    the API key is limited to wharf") || !strings.Contains(out, "lacks the scope profile:games") || strings.Contains(out, "does not accept") {
 		t.Fatalf("test with a scoped key:\n%s", out)
 	}
