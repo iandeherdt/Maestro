@@ -556,6 +556,19 @@ keys fail validation.
 - `rubric` (string): default empty, at most 4000 bytes. The operator's own questions for the
   agent to judge its work by, added to its rules, such as "every new endpoint is in openapi.yaml".
 
+#### 5.3.17 `visual_review` (object)
+
+The independent review of the work's screenshots (Section 13.8). Unknown keys fail validation.
+
+- `enabled` (boolean): default `true`. Only attempts with screenshots are reviewed. A ticket
+  labelled `visual-review:off` is not.
+- `model` (string): default empty, which uses `claude.model`.
+- `rounds` (integer): default `2`, 1 to 5. How many reviews an attempt may have; a failing review
+  before the last goes back to the builder.
+- `min_score` (integer): default `4`, 1 to 5. The lowest score that passes.
+- `rubric` (string): default empty, at most 4000 bytes. The operator's own criteria for the
+  reviewer, one a line, such as "characters have hands with separate fingers and knuckles".
+
 ### 5.4 Prompt Template Contract
 
 The Markdown body is the per-issue prompt template.
@@ -1998,7 +2011,8 @@ The agent that builds the work judges it itself, in its own turns, before it say
 service is an orchestrator here, not a judge: it asks for the judgement in the rules, gives the
 agent the means to get proof, reads the report and shows it on the pull request. It adds no turn,
 runs no loop and holds nothing back because of the report. The gates of Sections 14 and 15 are
-unchanged and are the only ones.
+unchanged. What the pictures show is judged separately, by someone other than the builder
+(Section 13.8).
 
 - **The rules.** With self-review on, the first-turn prompt adds rules after the preamble: decide
   the task's acceptance criteria before writing code; prove each by running the work (a test that
@@ -2039,6 +2053,43 @@ unchanged and are the only ones.
 
 Trust: the report is written by the agent, and the criteria partly by the ticket's author. Both are
 untrusted and are only shown.
+
+### 13.8 Independent Visual Review
+
+A builder grading its own pictures passes them too easily: it knows what it meant to draw. So once
+the checks have passed and the service has taken its screenshots of the work (Section 24), a fresh
+agent session that did not build the work looks at them and judges them, before anything is
+published. Unlike the self-review, its verdict is acted on.
+
+- **When.** With `visual_review.enabled` (Section 5.3.17) on every attempt that has screenshots,
+  unless the ticket is labelled `visual-review:off`. An attempt without pictures is not reviewed.
+- **The reviewer.** A new session (never the builder's), in the same workspace, with
+  `visual_review.model` (default `claude.model`). The turn is read-only: on top of
+  `claude.disallowed_tools` it has no `Bash`, `Edit`, `MultiEdit`, `Write`, `NotebookEdit`,
+  `WebFetch`, `WebSearch` or `Task`, so it can only open files. The pictures are put where it can
+  open them as for a check (Section 13.6), with the pictures the owner attached to the ticket as
+  references.
+- **The criteria.** The owner's acceptance criteria from the ticket (Section 13.7), or, when it has
+  none, two defaults: the pictures show what the ticket asks for, and it looks finished, with no
+  placeholder shapes, seams, clipping, holes or broken layout. Then each line of
+  `visual_review.rubric`. At most 12.
+- **The verdict.** The reviewer ends with one `MAESTRO_VISUAL: <n> | pass|fail | <what it sees>`
+  per criterion, `MAESTRO_VISUAL_FINDING: <line>` for what the criteria miss (at most 10),
+  `MAESTRO_VISUAL_SCORE: <1-5>` and `MAESTRO_VISUAL_VERDICT: pass|fail`. The review passes only
+  when the verdict is pass, the score is at least `visual_review.min_score`, at least one criterion
+  was judged and none failed. Silence, a missing score or a missing verdict is a fail.
+- **The loop.** A failing review before the last of `visual_review.rounds`, with a turn left, is
+  not published: the failed criteria and findings go back to the builder's own session as a
+  `VISUAL_REVIEW` data block, and the builder fixes, the checks and pictures run again, and a new
+  reviewer judges. Reviewer turns do not count against `agent.max_turns`.
+- **The pull request.** The last review is published either way, in a section `Independent
+  visual review`: each criterion, pass, fail or not judged, the reviewer's reason, the findings,
+  the score. A review that did not pass also puts a warning at the very top of the description.
+  A reviewer that could not run (no pictures could be given, its turn failed) does not hold the
+  work back; the section says it did not run.
+
+Trust: the reviewer looked at pictures drawn by the repository's code and read the ticket, so its
+text is untrusted. It reaches the builder only inside a data block and people only as inline code.
 
 ## 14. Verify Gate
 

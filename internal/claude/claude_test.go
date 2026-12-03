@@ -426,3 +426,21 @@ func TestTraceSeesEveryLineAndTheEnd(t *testing.T) {
 		t.Errorf("a failed turn is not ended with its error: %+v", ft)
 	}
 }
+
+// A read-only turn (an independent reviewer, SPEC 13.8) loses every tool
+// that changes a file or runs a command, on top of the operator's, and the
+// operator's list itself is not changed.
+func TestReadOnlyTurnTakesTheWritingToolsAway(t *testing.T) {
+	g := newRig(0, "", initLine, result("success", "ok", ""))
+	g.cfg.Claude.DisallowedTools = []string{"WebFetch"}
+	if _, err := g.r.RunTurn(ctx, worker.Turn{WorkspaceKey: "GH-1", Prompt: "x", ReadOnly: true}, func(orchestrator.Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	argv := strings.Join(g.sb.Calls()[0].Req.Argv, " ")
+	if !strings.Contains(argv, "--disallowedTools WebFetch,Bash,Edit,MultiEdit,Write,NotebookEdit,WebFetch,WebSearch,Task") {
+		t.Fatalf("argv: %s", argv)
+	}
+	if len(g.cfg.Claude.DisallowedTools) != 1 {
+		t.Fatalf("the operator's list changed: %q", g.cfg.Claude.DisallowedTools)
+	}
+}

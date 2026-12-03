@@ -173,7 +173,8 @@ func (p *Publisher) Publish(ctx context.Context, is issue.Issue, ws workspace.Wo
 		closes = "Ticket: [" + is.Identifier + "](" + is.URL + ")"
 	}
 	proof := Proof{VerifyCommand: cfg.Verify.Command, VerifyStatus: v.ExitStatus, Worker: cfg.Worker.Name,
-		Commits: len(imp.Commits), Files: len(diff.Changes), ScreenshotNote: v.ScreenshotNote, Assessment: v.Assessment}
+		Commits: len(imp.Commits), Files: len(diff.Changes), ScreenshotNote: v.ScreenshotNote, Assessment: v.Assessment,
+		Visual: v.Visual, VisualMinScore: int(cfg.Visual.MinScore)}
 	if len(v.Screenshots) > 0 {
 		// Pictures are an extra. A pull request without them is better
 		// than no pull request.

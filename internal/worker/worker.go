@@ -18,6 +18,7 @@ import (
 	"github.com/iandeherdt/Maestro/internal/assess"
 	"github.com/iandeherdt/Maestro/internal/config"
 	"github.com/iandeherdt/Maestro/internal/issue"
+	"github.com/iandeherdt/Maestro/internal/judge"
 	"github.com/iandeherdt/Maestro/internal/orchestrator"
 	"github.com/iandeherdt/Maestro/internal/plan"
 	"github.com/iandeherdt/Maestro/internal/prompt"
@@ -61,6 +62,9 @@ type Turn struct {
 	ResumeSessionID string
 	// Model is the model for this turn; empty means the configured default.
 	Model string
+	// ReadOnly takes away every tool that changes a file or runs a
+	// command: the turn of an independent reviewer (SPEC 13.8).
+	ReadOnly bool
 }
 
 // TurnResult is a turn that ended normally.
@@ -104,6 +108,9 @@ type VerifyResult struct {
 	// the worker before publishing (SPEC 13.7). Nil when self-review is
 	// off for the ticket.
 	Assessment *assess.Assessment
+	// Visual is the independent review of the screenshots (SPEC 13.8),
+	// attached by the worker before publishing. Nil when none ran.
+	Visual *judge.Review
 }
 
 // Screenshot is one picture of the work. PNG was decoded and written again
@@ -436,6 +443,7 @@ func (w *Worker) run(ctx context.Context, a orchestrator.Attempt, sink orchestra
 	checks := 0           // checks the agent asked for
 	showDeclared := false // the agent said what the pictures show
 	showAsked := false    // it was asked to, once
+	visualRounds := 0     // independent reviews of the pictures so far
 	for turn := 1; ; turn++ {
 		if ctx.Err() != nil {
 			return orchestrator.Outcome{Kind: orchestrator.Normal}
@@ -628,6 +636,30 @@ func (w *Worker) run(ctx context.Context, a orchestrator.Attempt, sink orchestra
 			// What the agent judged of its own work goes on the pull
 			// request as its report; the service does not act on it.
 			v.Assessment = judged
+		}
+
+		if visualReviewFor(cfg, is) && len(v.Screenshots) > 0 {
+			// Someone other than the builder looks at the pictures
+			// (SPEC 13.8). A failing review goes back to the builder
+			// while rounds and turns are left; the last one goes on the
+			// pull request either way.
+			visualRounds++
+			phase(orchestrator.Verifying)
+			rev, ran := w.visualReview(ctx, set, is, ws, v, pics, visualRounds, sink)
+			if ctx.Err() != nil {
+				return orchestrator.Outcome{Kind: orchestrator.Normal}
+			}
+			minScore := int(cfg.Visual.MinScore)
+			if ran && !rev.Passed(minScore) && visualRounds < int(cfg.Visual.Rounds) && turn < maxTurns {
+				sink.Event(orchestrator.Event{Kind: "notification", Message: visualSummary(rev, minScore) + " It goes back to the agent."})
+				reason = prompt.ReasonVisualReview
+				lastVerify = &prompt.Verify{Visual: visualFindings(rev, int(cfg.Visual.Rounds), minScore)}
+				continue
+			}
+			if ran {
+				sink.Event(orchestrator.Event{Kind: "notification", Message: visualSummary(rev, minScore)})
+			}
+			v.Visual = &rev
 		}
 
 		phase(orchestrator.Publishing)
@@ -903,6 +935,86 @@ func modelFor(cfg *config.Config, is issue.Issue, planning bool, sink orchestrat
 
 // selfReviewFor reports whether the agent is asked to judge its own work
 // on this ticket: switched on, and the ticket not labelled review:off.
+// visualReviewFor reports whether the pictures of the ticket's work are
+// reviewed by an independent agent (SPEC 13.8).
+func visualReviewFor(cfg *config.Config, is issue.Issue) bool {
+	if !cfg.Visual.Enabled {
+		return false
+	}
+	for _, l := range is.Labels {
+		if config.Normalize(l) == config.VisualReviewOffLabel {
+			return false
+		}
+	}
+	return true
+}
+
+// visualReview runs one independent review of the pictures: a fresh,
+// read-only session that did not build the work. ran is false when it
+// could not run; the review then carries the service's note why.
+func (w *Worker) visualReview(ctx context.Context, set Settings, is issue.Issue, ws workspace.Workspace, v VerifyResult,
+	refs []prompt.TicketPicture, round int, sink orchestrator.Sink) (judge.Review, bool) {
+	cfg := set.Config
+	criteria := judge.Criteria(assess.TicketCriteria(is.Description), cfg.Visual.Rubric)
+	rev := judge.Review{Round: round, Criteria: criteria}
+	cp, ok := w.Gates.(CheckPictures)
+	if !ok {
+		rev.Note = "The visual review did not run: this worker cannot give the pictures to a reviewer."
+		return rev, false
+	}
+	files, note := cp.GiveCheckPictures(ctx, ws, v.Screenshots)
+	if len(files) == 0 {
+		rev.Note = "The visual review did not run: the pictures could not be given to the reviewer. " + note
+		return rev, false
+	}
+	var pics []prompt.DesignPicture
+	for _, f := range files {
+		pics = append(pics, prompt.DesignPicture{Caption: f.Caption, Path: f.Path})
+	}
+	text, err := set.Prompt.VisualReview(prompt.VisualInput{Title: is.Title, Description: is.Description,
+		Criteria: criteria, Pictures: pics, MinScore: int(cfg.Visual.MinScore), References: refs})
+	if err != nil {
+		rev.Note = "The visual review did not run: its prompt could not be built."
+		return rev, false
+	}
+	sink.Event(orchestrator.Event{Kind: "notification", Message: fmt.Sprintf("An independent reviewer looks at the %d picture(s) of the work (review %d of at most %d).", len(pics), round, cfg.Visual.Rounds)})
+	model := cfg.Visual.Model
+	res, err := w.Runner.RunTurn(ctx, Turn{WorkspaceKey: ws.Key, Prompt: text, Model: model, ReadOnly: true}, sink.Event)
+	if err != nil {
+		rev.Note = "The visual review did not run: the reviewer's turn failed."
+		var ae *AgentError
+		if errors.As(err, &ae) {
+			rev.Note += " (" + ae.Category + ")"
+		}
+		return rev, false
+	}
+	got := judge.Parse(res.ResultText, criteria)
+	got.Round = round
+	return got, true
+}
+
+// visualSummary says in the service's words what the reviewer decided.
+func visualSummary(r judge.Review, minScore int) string {
+	verdict := "did not pass"
+	if r.Passed(minScore) {
+		verdict = "passed"
+	}
+	return fmt.Sprintf("The independent visual review %s: score %d of 5 (%d needed), %d of %d criteria failed, %d other finding(s).",
+		verdict, r.Score, minScore, len(r.Failed()), len(r.Criteria), len(r.Findings))
+}
+
+// visualFindings turns a failing review into feedback for the builder.
+func visualFindings(r judge.Review, rounds, minScore int) *prompt.VisualFindings {
+	f := &prompt.VisualFindings{Round: r.Round, Rounds: rounds, Score: r.Score, MinScore: minScore, Findings: r.Findings}
+	for _, it := range r.Failed() {
+		f.Failed = append(f.Failed, r.Criterion(it.N)+" -- "+it.Reason)
+	}
+	if len(r.Items) < len(r.Criteria) {
+		f.Findings = append(f.Findings, "The reviewer did not judge every criterion; unjudged criteria do not pass.")
+	}
+	return f
+}
+
 func selfReviewFor(cfg *config.Config, is issue.Issue) bool {
 	if !cfg.Review.Enabled {
 		return false

@@ -438,6 +438,27 @@ review:
     Every new endpoint is described in openapi.yaml.
 ```
 
+### Someone else looks at the pictures
+
+A builder that grades its own screenshots passes them too easily. So when the work has
+screenshots, a second agent session that did not build it opens them and judges them against the
+ticket's acceptance criteria, with a score from 1 to 5. If it does not pass, nothing is published
+yet: what it found goes back to the builder, which fixes it, and a fresh reviewer looks again (two
+reviews by default). The last review goes on the pull request, and one that still fails puts a
+warning at the very top. Write acceptance criteria that can be seen, such as "fingers are separate
+with visible knuckles", to get the most out of it.
+
+```yaml
+visual_review:
+  rounds: 3          # reviews an attempt may have
+  min_score: 4       # out of 5
+  rubric: |
+    Characters' hands have separate fingers with knuckles and pads.
+```
+
+`visual_review.enabled: false` switches it off for the project, and the label
+`visual-review:off` for one ticket.
+
 ### Choosing the model
 
 Without any setting, every ticket is worked on with `opus`. You can decide it in three places,
