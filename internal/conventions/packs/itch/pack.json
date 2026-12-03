@@ -44,10 +44,10 @@
   "gitignore": ["Builds/"],
   "after_apply": [
     "On itch.io, make the game's page (Dashboard, Create new project) with Kind of project: HTML, and save it as a draft.",
-    "Set ITCH_TARGET in conventions/itch/settings.sh to your itch.io user name and the game's name from its address (https://USER.itch.io/GAME becomes USER/GAME), then commit it.",
-    "Add the repository secret BUTLER_API_KEY: an API key from https://itch.io/user/settings/api-keys. The publish job also needs UNITY_LICENSE (see the comment at the top of .github/workflows/conventions-unity.yml).",
-    "After the first upload, open the game's Edit page on itch.io once: tick 'This file will be played in the browser' on the html5 upload, set the viewport size, and publish the page.",
-    "To build and upload from your own Mac instead: install the WebGL Build Support module with Unity Hub, then BUTLER_API_KEY=... sh conventions/itch/publish.sh"
+    "Name the page and store an API key, in the game's folder: maestro itch set https://USER.itch.io/GAME, then maestro itch key (it offers to add the key to GitHub as the secret BUTLER_API_KEY).",
+    "The upload job also needs the repository secret UNITY_LICENSE (see the comment at the top of .github/workflows/conventions-unity.yml).",
+    "Check everything an upload needs: maestro itch test. Build and upload from this machine once: maestro itch test --upload (needs Unity's Web Build Support module).",
+    "After the first upload, open the game's Edit page on itch.io once: tick 'This file will be played in the browser' on the html5 upload, set the viewport size, and publish the page."
   ],
   "requires": {
     "path": "ProjectSettings/ProjectVersion.txt",

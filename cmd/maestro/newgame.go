@@ -31,8 +31,8 @@ const newUsage = `usage: maestro new [--another] [--dir DIR]
 
 A guided start of a game project that the agents work on: it finds or makes
 the project, adds the rule packs, puts it on GitHub, points Maestro at it,
-imports the Unity licence and builds the sandbox image. Every step says what
-it will do and waits for you; run it again to continue where you stopped.`
+imports the Unity licence, sets up uploads to itch.io if you want them, and
+builds the sandbox image. Every step says what it will do and waits for you; run it again to continue where you stopped.`
 
 // game is what the steps of `maestro new` find out and share.
 type game struct {
@@ -45,6 +45,7 @@ type game struct {
 
 	engine string   // "unity" or "godot"
 	art    []string // "blender", "klad"
+	itch   string   // "yes" or "no" once asked: the game is published on itch.io
 	dir    string   // the project
 	repo   string   // owner/name on GitHub
 
@@ -56,7 +57,13 @@ type game struct {
 	arch string
 }
 
-func (g *game) packs() []string { return append([]string{g.engine}, g.art...) }
+func (g *game) packs() []string {
+	out := append([]string{g.engine}, g.art...)
+	if g.itch == "yes" && g.engine == "unity" {
+		out = append(out, "itch")
+	}
+	return out
+}
 
 // saved is what `maestro new` remembers between runs, so a second run
 // continues with the same game.
@@ -64,6 +71,7 @@ type saved struct {
 	Engine string   `json:"engine"`
 	Art    []string `json:"art"`
 	Dir    string   `json:"dir"`
+	Itch   string   `json:"itch,omitempty"`
 }
 
 func (g *game) savePath() string { return filepath.Join(g.setupDir, "new-game.json") }
@@ -75,12 +83,12 @@ func (g *game) load() {
 	}
 	var s saved
 	if json.Unmarshal(raw, &s) == nil && (s.Engine == "unity" || s.Engine == "godot") {
-		g.engine, g.art, g.dir = s.Engine, s.Art, s.Dir
+		g.engine, g.art, g.dir, g.itch = s.Engine, s.Art, s.Dir, s.Itch
 	}
 }
 
 func (g *game) save() error {
-	raw, err := json.MarshalIndent(saved{g.engine, g.art, g.dir}, "", "  ")
+	raw, err := json.MarshalIndent(saved{g.engine, g.art, g.dir, g.itch}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -169,7 +177,7 @@ func runNew(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func runGame(ctx context.Context, ui *setup.UI, g *game) int {
 	steps := []setup.Step{
 		&gameKind{g}, &gameFolder{g}, &gameGit{g}, &gamePacks{g}, &gameCommit{g}, &gameGitHub{g},
-		&gameRepo{g},
+		&gameRepo{g}, &gameItch{g},
 		&setup.Machine{Dir: g.setupDir}, &setup.CreateApp{Port: setup.DefaultPort}, &setup.InstallApp{}, &setup.Tickets{},
 		&setup.WorkflowFile{PackTests: func() string { return "sh conventions/" + g.engine + "/verify.sh" }},
 		&gameEnable{g}, &gameHostUnity{g}, &gameImage{g}, &gameLicence{g},
@@ -207,7 +215,7 @@ func (s *gameKind) Run(_ context.Context, ui *setup.UI, _ *setup.State) error {
 		return err
 	}
 	s.engine = []string{"unity", "godot"}[i]
-	s.art, s.dir = nil, ""
+	s.art, s.dir, s.itch = nil, "", ""
 	if ok, err := ui.Confirm("Will the agents make 3D models with Python scripts that Blender runs?"); err != nil {
 		return err
 	} else if ok {

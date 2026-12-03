@@ -1062,21 +1062,34 @@ push to main, CI builds the game for WebGL and uploads it with
 [butler](https://itchio.itch.io/butler), itch.io's command line uploader. An upload whose files
 did not change is skipped, and the version shown on itch.io is the commit.
 
+`maestro new` asks about it for a Unity game: it adds the pack, asks for the page and the API
+key, checks both with itch.io, and adds the key to the repository as a secret. For a game that is
+already set up, do the same from its folder:
+
 ```sh
-maestro conventions apply unity itch   # in a checkout of the Unity project
-maestro conventions enable unity itch
+maestro itch set https://you.itch.io/my-game   # adds the itch pack and names the page (USER/GAME works too)
+maestro itch key                               # stores an API key here, checks it, offers it to GitHub
+maestro itch test                              # everything an upload needs, without uploading
+maestro itch test --upload                     # then builds here and uploads (Unity with Web Build Support)
+maestro itch test --upload --target you/test   # one upload to another page, such as a test page
+maestro conventions enable itch                # the service checks the settings before it pushes
 ```
+
+`maestro itch test` checks, line by line: the pack and its settings, that itch.io accepts the key
+and whom it acts as, that the page exists, can be uploaded to by that key and is of the kind
+HTML, that the repository has the secrets `BUTLER_API_KEY` and `UNITY_LICENSE` (with the `gh`
+command), and that the settings are committed. It exits 1 when something is missing, and says
+how to fix each. The key is kept in the setup folder, readable by you only; the agent never gets
+it, and the secret scan refuses a change that contains it.
 
 What only you can do, once:
 
 1. On itch.io, make the game's page (Dashboard, Create new project), with Kind of project: HTML.
-   Keep it a draft for now.
-2. In `conventions/itch/settings.sh`, set `ITCH_TARGET` to `USER/GAME`, from the page's address
-   `https://USER.itch.io/GAME`. `ITCH_CHANNEL` is `html5` unless you change it.
-3. Add two repository secrets: `BUTLER_API_KEY`, a key from
-   [your itch.io API keys](https://itch.io/user/settings/api-keys), and `UNITY_LICENSE`, the same
-   licence file the `conventions-unity` workflow uses.
-4. After the first upload, open the page's Edit screen once: tick "This file will be played in the
+   Keep it a draft for now. Make an API key at
+   [your itch.io API keys](https://itch.io/user/settings/api-keys).
+2. Add the repository secret `UNITY_LICENSE`, the same licence file the `conventions-unity`
+   workflow uses: `gh secret set UNITY_LICENSE --repo you/my-game < Unity_lic.ulf`.
+3. After the first upload, open the page's Edit screen once: tick "This file will be played in the
    browser" on the `html5` upload, set the viewport size (the game's resolution), and publish.
 
 The scenes are those of the build's scene list (File > Build Profiles), so commit
@@ -1091,13 +1104,8 @@ never to the build, which runs the game's own editor code. Until the target and 
 there, the publish job says what is missing and uploads nothing. Start it by hand from the
 Actions page (`conventions-itch`, Run workflow) to upload without a new commit.
 
-From your own Mac, with the Web Build Support module installed in Unity Hub:
-
-```sh
-BUTLER_API_KEY=... sh conventions/itch/publish.sh                  # build and upload
-BUTLER_API_KEY=... ITCH_TARGET=you/test-page sh conventions/itch/publish.sh   # another page, once
-sh conventions/itch/build.sh                                         # only the build, in Builds/itch/html5
-```
+Without Maestro, the scripts run by themselves too: `sh conventions/itch/build.sh` makes the build
+in `Builds/itch/html5`, and `BUTLER_API_KEY=... sh conventions/itch/publish.sh` builds and uploads.
 
 Only Unity, and only the browser build, for now. Not yet run against itch.io or with a real
 licence in CI.

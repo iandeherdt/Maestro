@@ -94,6 +94,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return runSkills(args[1:], os.Stdin, stdout, stderr)
 		case "unity":
 			return runUnity(args[1:], os.Stdin, stdout, stderr)
+		case "itch":
+			return runItch(args[1:], os.Stdin, stdout, stderr)
 		case "linear":
 			return runLinear(args[1:], os.Stdin, stdout, stderr)
 		case "telegram":

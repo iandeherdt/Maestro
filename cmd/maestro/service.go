@@ -771,6 +771,11 @@ func serve(ctx context.Context, in *install, gh endpoints, log *slog.Logger, std
 			if chatToken != "" {
 				held = append(held, chatToken)
 			}
+			// The itch.io key is never given to the agent, but it is on
+			// this machine: it may not leave in a commit either.
+			if key, _ := readItchKey(in.dir); key != "" {
+				held = append(held, key)
+			}
 			return held
 		},
 		BotName: in.bot, BotEmail: in.botEmail(), BotLogin: in.bot,

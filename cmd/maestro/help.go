@@ -91,8 +91,8 @@ Examples:
 		summary: "guided start of a Unity or Godot game for the agents",
 		body: `A guided start of a game project that the agents work on. It finds or makes
 the project, adds the rule packs, puts it on GitHub, points Maestro at it,
-imports the Unity licence and builds the sandbox image. Every step says what it
-will do and waits for you. Run it again to continue where you stopped.
+imports the Unity licence, sets up uploads to itch.io if you want them, and
+builds the sandbox image. Every step says what it will do and waits for you. Run it again to continue where you stopped.
 
 Flags:
   --another   start another game instead of continuing the last one
@@ -429,6 +429,13 @@ each enforced by a tool in the service's verify step and in CI.
 		summary: "the Unity licence the checks of a Unity project use",
 		body:    strings.TrimPrefix(unityUsage, "usage:\n"),
 		see:     []string{"conventions", "new"},
+	},
+	{
+		name: "itch", group: "Projects, skills and rule packs",
+		usage:   "maestro itch\nmaestro itch set USER/GAME [--channel NAME]\nmaestro itch key\nmaestro itch test [--upload [--target USER/GAME] [--channel NAME]]\nmaestro itch remove",
+		summary: "publish a Unity game to itch.io: the page, the key, a test upload",
+		body:    strings.TrimPrefix(itchUsage, "usage:\n"),
+		see:     []string{"conventions", "new", "unity"},
 	},
 	{
 		name: "linear", group: "Projects, skills and rule packs",
