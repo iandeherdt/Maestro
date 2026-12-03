@@ -82,7 +82,7 @@
     "In Unity, set Edit > Project Settings > Editor > Asset Serialization to Force Text and Version Control to Visible Meta Files, if they are not already.",
     "Run `maestro unity activate` on every machine that runs agents for the project. The licence stays on that machine and is given to the checks only, never to the agent.",
     "For pictures of the game on the pull request: screenshots: {command: sh conventions/unity/previews.sh, timeout_ms: 900000}. Each scene of the build is played for two seconds and drawn; SHOT_SCENES in the command picks other scenes.",
-    "CI checks the meta files without a licence. For Unity's tests in CI too, add the repository secret UNITY_LICENSE (see the comment at the top of .github/workflows/conventions-unity.yml)."
+    "CI checks the meta files without a licence. For Unity's tests in CI too, run `maestro unity secret` in the project's folder: it gives the repository secret UNITY_LICENSE this machine's licence."
   ],
   "requires": {
     "path": "ProjectSettings/ProjectVersion.txt",

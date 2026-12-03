@@ -6,8 +6,9 @@
 #
 # The publish job needs two repository secrets:
 #   BUTLER_API_KEY  an API key from https://itch.io/user/settings/api-keys
-#   UNITY_LICENSE   the contents of an activated licence file, Unity_lic.ulf
-#                   (see the comment at the top of conventions-unity.yml)
+#   UNITY_LICENSE   the Unity licence: run `maestro unity secret` on the
+#                   machine that runs Maestro (or the contents of an
+#                   activated Unity_lic.ulf)
 # and ITCH_TARGET set in conventions/itch/settings.sh. Without them it says
 # what is missing and uploads nothing; it does not fail.
 #
@@ -75,7 +76,11 @@ jobs:
         # The API key is not given to the build: the build runs the game's
         # own editor code.
         run: |
-          docker run --rm -e UNITY_LICENSE -v "$PWD:/work" -w /work "$UNITY_IMAGE" \
+          # A licence from `maestro unity secret` is bound to the Maestro
+          # sandbox's hostname and machine id, so the container gets both.
+          printf '6d61657374726f2d756e697479303031\n' > "$RUNNER_TEMP/machine-id"
+          docker run --rm -e UNITY_LICENSE --hostname sandbox \
+            -v "$RUNNER_TEMP/machine-id:/etc/machine-id:ro" -v "$RUNNER_TEMP/machine-id:/var/lib/dbus/machine-id:ro" -v "$PWD:/work" -w /work "$UNITY_IMAGE" \
             sh -c 'sh conventions/unity/prepare.sh && sh conventions/itch/build.sh'
           sudo chown -R "$(id -u):$(id -g)" .
       - name: Upload to itch.io

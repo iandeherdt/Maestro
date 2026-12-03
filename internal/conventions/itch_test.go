@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	. "github.com/iandeherdt/Maestro/internal/conventions"
+	"github.com/iandeherdt/Maestro/internal/unity"
 )
 
 // itchCheckout writes the unity and itch packs into a new checkout, with
@@ -110,4 +111,37 @@ func TestItchPush(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// CI gets the licence of the Maestro machine as one secret, which the
+// unity pack's env.sh unpacks into the home directory; a plain licence
+// file still works.
+func TestUnityLicenceFromSecret(t *testing.T) {
+	dir := itchCheckout(t, "")
+	os.MkdirAll(filepath.Join(dir, "ProjectSettings"), 0o755)
+	os.WriteFile(filepath.Join(dir, "ProjectSettings", "ProjectVersion.txt"), []byte("m_EditorVersion: 6000.5.8f1\n"), 0o644)
+	editor := t.TempDir()
+	os.MkdirAll(filepath.Join(editor, "Editor"), 0o755)
+	os.WriteFile(filepath.Join(editor, "Editor", "Unity"), []byte("#!/bin/sh\n"), 0o755)
+
+	store := unity.Store{Dir: t.TempDir()}
+	store.Save(map[string][]byte{".config/unity3d/Unity/licenses/UnityEntitlementLicense.xml": []byte("<entitlement/>")})
+	bundle, err := store.Bundle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ secret, file, want string }{
+		{bundle, ".config/unity3d/Unity/licenses/UnityEntitlementLicense.xml", "<entitlement/>"},
+		{"<License>x</License>", ".local/share/unity3d/Unity/Unity_lic.ulf", "<License>x</License>"},
+	} {
+		home := t.TempDir()
+		out, err := runIn(dir, []string{"HOME=" + home, "UNITY_PATH=" + editor, "UNITY_LICENSE=" + c.secret},
+			"sh", "-c", ". conventions/unity/env.sh && licence")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if raw, _ := os.ReadFile(filepath.Join(home, c.file)); string(raw) != c.want {
+			t.Errorf("%s: %q", c.file, raw)
+		}
+	}
 }

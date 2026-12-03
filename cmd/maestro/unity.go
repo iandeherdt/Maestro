@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -25,6 +26,8 @@ const unityUsage = `usage:
                                    two-step verification), with --serial for a Plus or Pro licence
   maestro unity activate --file Unity_lic.ulf
                                    import a licence file
+  maestro unity secret             give the licence to CI: the repository secret UNITY_LICENSE
+        [--repo OWNER/NAME]        (with the gh command; default: the repository of this folder)
   maestro unity remove             delete the licence from this machine
 
 The licence is for the conventions pack unity. Unity needs one to open a
@@ -46,6 +49,7 @@ func runUnity(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	file := fs.String("file", "", "a licence file activated elsewhere")
 	serial := fs.Bool("serial", false, "ask for the serial of a Plus or Pro licence")
 	password := fs.Bool("password", false, "activate with email and password instead of the browser")
+	repo := fs.String("repo", "", "the GitHub repository, for secret")
 	var words []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -82,6 +86,8 @@ func runUnity(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "The Unity licence is deleted from this machine. A Plus or Pro seat is still taken;")
 		fmt.Fprintln(stdout, "return it in your Unity account (id.unity.com, Seats) if you want it back.")
 		return 0
+	case len(words) == 1 && words[0] == "secret":
+		return unitySecret(store, *repo, stdout, stderr)
 	case len(words) == 1 && words[0] == "activate" && *file != "":
 		if err := store.Import(*file); err != nil {
 			return report(stderr, err)
@@ -211,4 +217,34 @@ func askSecret(r *bufio.Reader, in io.Reader, out io.Writer, prompt string) (str
 		return strings.TrimRight(string(raw), "\r\n"), nil
 	}
 	return ask(r, out, prompt)
+}
+
+// unitySecret sets the repository secret UNITY_LICENSE to this machine's
+// licence, packed into one value, so CI's Unity checks and builds can run.
+func unitySecret(store unity.Store, repo string, stdout, stderr io.Writer) int {
+	if repo == "" {
+		if wd, err := os.Getwd(); err == nil {
+			repo = (&itchCmd{dir: wd}).repo()
+		}
+	}
+	if !remoteRE.MatchString("github.com/" + repo) {
+		return report(stderr, explain("name the repository: maestro unity secret --repo OWNER/NAME (or run it in a checkout of it)"))
+	}
+	value, err := store.Bundle()
+	if err != nil {
+		return report(stderr, explain("%v", err))
+	}
+	out, err := ghCommand(value, "secret", "set", "UNITY_LICENSE", "--repo", repo, "--app", "actions")
+	if errors.Is(err, errNoGH) {
+		return report(stderr, explain("the gh command is not installed (brew install gh, then gh auth login), and the licence is too long to paste by hand"))
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "gh could not set the secret: %s\n", plain(out, 300))
+		return 1
+	}
+	fmt.Fprintf(stdout, "The secret UNITY_LICENSE of %s holds this machine's Unity licence.\n", repo)
+	fmt.Fprintln(stdout, "CI runs Unity with the sandbox's hostname and machine id, which the licence is bound to.")
+	fmt.Fprintln(stdout, "The pack's workflows do that from Maestro 0.5.53 on; update older copies with: maestro conventions apply unity itch --replace")
+	fmt.Fprintln(stdout, "It is the same licence the checks here use: whoever can change the repository's workflows can read it.")
+	return 0
 }

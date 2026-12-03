@@ -232,3 +232,21 @@ func TestNewGameItchStep(t *testing.T) {
 		t.Fatal("a Godot game was asked")
 	}
 }
+
+func TestUnitySecret(t *testing.T) {
+	calls := fakeGH(t)
+	setupDir := t.TempDir()
+	var out strings.Builder
+	if code := runUnity([]string{"secret", "--dir", setupDir, "--repo", "ian/my-game"}, strings.NewReader(""), &out, &out); code == 0 || !strings.Contains(out.String(), "maestro unity activate") {
+		t.Fatalf("without a licence: %d\n%s", code, out.String())
+	}
+	unityStore(setupDir).Save(map[string][]byte{".config/unity3d/Unity/licenses/UnityEntitlementLicense.xml": []byte("<e/>")})
+	out.Reset()
+	if code := runUnity([]string{"secret", "--dir", setupDir, "--repo", "ian/my-game"}, strings.NewReader(""), &out, &out); code != 0 {
+		t.Fatalf("%d\n%s", code, out.String())
+	}
+	last := (*calls)[len(*calls)-1]
+	if !strings.HasPrefix(last, "secret set UNITY_LICENSE --repo ian/my-game --app actions <maestro-unity-licence-v1:") {
+		t.Fatalf("gh: %s", last)
+	}
+}

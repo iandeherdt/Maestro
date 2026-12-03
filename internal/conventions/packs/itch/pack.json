@@ -45,7 +45,7 @@
   "after_apply": [
     "On itch.io, make the game's page (Dashboard, Create new project) with Kind of project: HTML, and save it as a draft.",
     "Name the page and store an API key, in the game's folder: maestro itch set https://USER.itch.io/GAME, then maestro itch key (it offers to add the key to GitHub as the secret BUTLER_API_KEY).",
-    "The upload job also needs the repository secret UNITY_LICENSE (see the comment at the top of .github/workflows/conventions-unity.yml).",
+    "The upload job also needs the Unity licence: after maestro unity activate, run maestro unity secret in the game's folder (it sets the repository secret UNITY_LICENSE).",
     "Check everything an upload needs: maestro itch test. Build and upload from this machine once: maestro itch test --upload (needs Unity's Web Build Support module).",
     "After the first upload, open the game's Edit page on itch.io once: tick 'This file will be played in the browser' on the html5 upload, set the viewport size, and publish the page."
   ],

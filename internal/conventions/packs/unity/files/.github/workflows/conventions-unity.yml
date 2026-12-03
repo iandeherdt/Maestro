@@ -2,9 +2,10 @@
 # required in the branch protection of the main branch.
 #
 # Unity needs a licence to open the project and run its tests. With the
-# repository secret UNITY_LICENSE (the contents of an activated licence file,
-# Unity_lic.ulf, for this runner; see the GameCI documentation on activation)
-# this runs every check. Without it, it runs the checks that need no licence
+# repository secret UNITY_LICENSE this runs every check. Set it with
+# `maestro unity secret` on the machine that runs Maestro: it holds the
+# licence of the Maestro sandbox, which the container below is given the
+# identity of. The contents of an activated Unity_lic.ulf work too. Without it, it runs the checks that need no licence
 # and says so: Maestro has already run Unity's tests on its own machine
 # before it pushed, but a change that did not come from Maestro is not
 # tested by Unity here.
@@ -48,5 +49,9 @@ jobs:
       - name: Packages, meta files, compile, EditMode and PlayMode tests
         if: env.UNITY_LICENSE != ''
         run: |
-          docker run --rm -e UNITY_LICENSE -v "$PWD:/work" -w /work "$UNITY_IMAGE" \
+          # A licence from `maestro unity secret` is bound to the Maestro
+          # sandbox's hostname and machine id, so the container gets both.
+          printf '6d61657374726f2d756e697479303031\n' > "$RUNNER_TEMP/machine-id"
+          docker run --rm -e UNITY_LICENSE --hostname sandbox \
+            -v "$RUNNER_TEMP/machine-id:/etc/machine-id:ro" -v "$RUNNER_TEMP/machine-id:/var/lib/dbus/machine-id:ro" -v "$PWD:/work" -w /work "$UNITY_IMAGE" \
             sh -c 'sh conventions/unity/prepare.sh && sh conventions/unity/verify.sh'
