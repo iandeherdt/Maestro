@@ -250,3 +250,25 @@ func TestUnitySecret(t *testing.T) {
 		t.Fatalf("gh: %s", last)
 	}
 }
+
+func TestItchRelease(t *testing.T) {
+	calls := fakeGH(t)
+	dir := unityCheckout(t)
+	flags := []string{"--dir", t.TempDir(), "--to", dir}
+	code, out := itchRun(t, "", append([]string{"release", "1.2.0"}, flags...)...)
+	if code != 0 || !strings.Contains(out, "shown as 1.2.0") {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if last := (*calls)[len(*calls)-1]; last != "workflow run conventions-itch.yml --repo ian/my-game --ref main -f version=1.2.0 <" {
+		t.Fatalf("gh: %s", last)
+	}
+	itchRun(t, "", append([]string{"release"}, flags...)...)
+	if last := (*calls)[len(*calls)-1]; last != "workflow run conventions-itch.yml --repo ian/my-game --ref main <" {
+		t.Fatalf("gh without a version: %s", last)
+	}
+	for _, bad := range [][]string{{"release", "soon"}, {"release", "1.0", "--ref", "-x"}} {
+		if code, _ := itchRun(t, "", append(bad, flags...)...); code == 0 {
+			t.Errorf("%v was accepted", bad)
+		}
+	}
+}

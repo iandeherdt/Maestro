@@ -432,8 +432,8 @@ each enforced by a tool in the service's verify step and in CI.
 	},
 	{
 		name: "itch", group: "Projects, skills and rule packs",
-		usage:   "maestro itch\nmaestro itch set USER/GAME [--channel NAME]\nmaestro itch key\nmaestro itch test [--upload [--target USER/GAME] [--channel NAME]]\nmaestro itch remove",
-		summary: "publish a Unity game to itch.io: the page, the key, a test upload",
+		usage:   "maestro itch\nmaestro itch set USER/GAME [--channel NAME]\nmaestro itch key\nmaestro itch test [--upload [--target USER/GAME] [--channel NAME]]\nmaestro itch release [VERSION]\nmaestro itch remove",
+		summary: "publish a Unity game to itch.io: the page, the key, a test, a release",
 		body:    strings.TrimPrefix(itchUsage, "usage:\n"),
 		see:     []string{"conventions", "new", "unity"},
 	},

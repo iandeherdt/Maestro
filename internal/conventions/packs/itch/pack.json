@@ -5,14 +5,14 @@
   "rules": [
     {
       "id": "settings",
-      "rule": "The itch.io target in conventions/itch/settings.sh is empty (publishing is off) or a user/game name, the channel is one plain word, and the build folder stays inside the repository.",
+      "rule": "The itch.io target in conventions/itch/settings.sh is empty (publishing is off) or a user/game name, the channel is one plain word, the build folder stays inside the repository, and ITCH_RELEASE, when there is one, starts with a version.",
       "enforced_by": ["conventions/itch/verify.sh"],
       "where": ["verify", "ci"]
     },
     {
-      "id": "build-from-main",
-      "rule": "What itch.io shows is built by CI from a commit on the main branch, never uploaded from a workspace of the agent.",
-      "enforced_by": [".github/workflows/conventions-itch.yml (the publish job runs on pushes to main only)", "butler push"],
+      "id": "release-by-hand",
+      "rule": "The itch.io page gets a build only when the owner releases one: by merging a pull request that changes ITCH_RELEASE (how a ticket asks for a release), with maestro itch release, a run started by hand, or a v-tag. Other merges to main are not uploaded. Every build is made by CI, never uploaded from a workspace of the agent.",
+      "enforced_by": [".github/workflows/conventions-itch.yml (the publish job picks the page from what started it)", "the diff policy of the Maestro service (the agent cannot push tags or change the workflow)", "butler push"],
       "where": ["ci"]
     },
     {
@@ -35,7 +35,8 @@
     }
   ],
   "protect": [
-    "conventions/**"
+    "conventions/**",
+    ".claude/skills/itch-release/**"
   ],
   "hosts": [],
   "prepare": "sh conventions/itch/check.sh",
@@ -46,7 +47,7 @@
     "On itch.io, make the game's page (Dashboard, Create new project) with Kind of project: HTML, and save it as a draft.",
     "Name the page and store an API key, in the game's folder: maestro itch set https://USER.itch.io/GAME, then maestro itch key (it offers to add the key to GitHub as the secret BUTLER_API_KEY).",
     "The upload job also needs the Unity licence: after maestro unity activate, run maestro unity secret in the game's folder (it sets the repository secret UNITY_LICENSE).",
-    "Check everything an upload needs: maestro itch test. Build and upload from this machine once: maestro itch test --upload (needs Unity's Web Build Support module).",
+    "Check everything an upload needs: maestro itch test. Release a build: maestro itch release [VERSION], Run workflow on the Actions page, or a ticket that asks for one (the agent's pull request sets ITCH_RELEASE; your merge releases).",
     "After the first upload, open the game's Edit page on itch.io once: tick 'This file will be played in the browser' on the html5 upload, set the viewport size, and publish the page."
   ],
   "requires": {

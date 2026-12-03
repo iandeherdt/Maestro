@@ -1,8 +1,14 @@
 # The itch.io upload. On a pull request this only checks the settings in
 # conventions/itch/settings.sh (the check conventions-itch, which the Maestro
-# service also runs before it pushes). On a push to main, and when started by
-# hand from the Actions page, the publish job builds the game for the browser
-# in Unity and uploads it to itch.io with butler.
+# service also runs before it pushes). A merge to main is not uploaded,
+# unless it changes ITCH_RELEASE. A release is any of:
+#   - a merge to main that changes ITCH_RELEASE (its first line is the
+#     version): how a ticket asks for one, the agent's pull request sets it;
+#   - `maestro itch release [VERSION]` on your own machine;
+#   - Run workflow on the Actions page, with a version;
+#   - a pushed tag such as v1.2.0.
+# Then the publish job builds the game for the browser in Unity and uploads
+# it to ITCH_TARGET with butler, with the version shown on itch.io.
 #
 # The publish job needs two repository secrets:
 #   BUTLER_API_KEY  an API key from https://itch.io/user/settings/api-keys
@@ -19,7 +25,13 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v[0-9]*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "The version shown on itch.io, such as 1.2.0 (empty: the commit)"
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -32,7 +44,7 @@ jobs:
 
   publish:
     needs: conventions-itch
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     runs-on: ubuntu-latest
     # One upload at a time; a newer commit replaces one that waits.
     concurrency:
@@ -46,20 +58,50 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
-      - name: What is there to publish with
+          # The commits of the push, to see whether it changed ITCH_RELEASE.
+          fetch-depth: 0
+      - name: What to publish, and where
         id: ready
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          . conventions/itch/settings.sh
+          . conventions/itch/env.sh
+          target=$ITCH_TARGET
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/tags/*) version=${GITHUB_REF#refs/tags/} ;;
+            push:refs/heads/main)
+              # A merge to main releases only when it changed ITCH_RELEASE.
+              if [ -n "$BEFORE" ] && ! printf '%s' "$BEFORE" | grep -q '^0*$' \
+                && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+                changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- ITCH_RELEASE)
+              else
+                changed=$(git show --name-only --format= "$GITHUB_SHA" -- ITCH_RELEASE)
+              fi
+              if [ -z "$changed" ] || [ ! -f ITCH_RELEASE ]; then
+                echo "Not a release: this push to main did not change ITCH_RELEASE."
+                echo "go=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              itch_release_check
+              version=$(itch_release_version) ;;
+            *) version=${INPUT_VERSION:-} ;;
+          esac
+          if ! printf '%s' "$version" | grep -Eq '^[A-Za-z0-9._+-]{0,40}$'; then
+            echo "::error title=Not uploaded to itch.io::The version '$version' has characters a version cannot have."
+            exit 1
+          fi
           missing=
-          [ -n "$ITCH_TARGET" ] || missing="$missing ITCH_TARGET in conventions/itch/settings.sh,"
+          [ -n "$target" ] || missing="$missing ITCH_TARGET in conventions/itch/settings.sh,"
           [ -n "$BUTLER_API_KEY" ] || missing="$missing the secret BUTLER_API_KEY,"
           [ -n "$UNITY_LICENSE" ] || missing="$missing the secret UNITY_LICENSE,"
           if [ -n "$missing" ]; then
             echo "::warning title=Not uploaded to itch.io::Missing:${missing%,}. See the comment at the top of .github/workflows/conventions-itch.yml."
             echo "go=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "go=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          echo "This release goes to $target${version:+, version $version}."
+          { echo "go=true"; echo "target=$target"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
       - name: Room for the Unity Editor image
         if: steps.ready.outputs.go == 'true'
         run: |
@@ -85,6 +127,9 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" .
       - name: Upload to itch.io
         if: steps.ready.outputs.go == 'true'
+        env:
+          ITCH_TARGET: ${{ steps.ready.outputs.target }}
+          ITCH_VERSION: ${{ steps.ready.outputs.version }}
         run: sh conventions/itch/push.sh
       - name: The build log
         if: failure()
