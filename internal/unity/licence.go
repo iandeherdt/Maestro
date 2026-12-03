@@ -9,6 +9,10 @@
 package unity
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -179,4 +183,55 @@ func (s Store) Secrets() []string {
 		}
 	}
 	return out
+}
+
+// BundlePrefix marks a licence packed by Bundle, as the UNITY_LICENSE secret
+// of CI holds it. conventions/unity/env.sh unpacks it into the home
+// directory; a value without the prefix is a licence file as it is.
+const BundlePrefix = "maestro-unity-licence-v1:"
+
+// maxBundle stays under GitHub's limit for one secret (48 KB).
+const maxBundle = 46 * 1024
+
+// Bundle packs the licence into one line for a CI secret: BundlePrefix and
+// a gzipped tar of its files, in base64. A licence of one licence file is
+// given as that file, which any CI understands.
+func (s Store) Bundle() (string, error) {
+	files := s.Files()
+	if len(files) == 0 {
+		return "", errors.New("there is no Unity licence on this machine; activate one first: maestro unity activate")
+	}
+	if len(files) == 1 && files[0] == LicenceFile {
+		raw, err := os.ReadFile(filepath.Join(s.Dir, filepath.FromSlash(LicenceFile)))
+		return string(raw), err
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, f := range files {
+		if !Allowed(f) {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(s.Dir, filepath.FromSlash(f)))
+		if err != nil {
+			return "", err
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: f, Mode: 0o644, Size: int64(len(raw)), Typeflag: tar.TypeReg}); err != nil {
+			return "", err
+		}
+		if _, err := tw.Write(raw); err != nil {
+			return "", err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return "", err
+	}
+	if err := gz.Close(); err != nil {
+		return "", err
+	}
+	out := BundlePrefix + base64.StdEncoding.EncodeToString(buf.Bytes())
+	if len(out) > maxBundle {
+		return "", fmt.Errorf("the licence is %d bytes packed, more than a GitHub secret holds", len(out))
+	}
+	return out, nil
 }

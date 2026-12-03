@@ -156,9 +156,16 @@ func (s *gameItch) Run(ctx context.Context, ui *setup.UI, st *setup.State) error
 				}
 			}
 			if !slices.Contains(names, "UNITY_LICENSE") {
-				ui.Say("  CI also needs a Unity licence to build: the repository secret UNITY_LICENSE, the contents of an")
-				ui.Say("  activated Unity_lic.ulf: gh secret set UNITY_LICENSE --repo %s < Unity_lic.ulf", s.repo)
-				ui.Say("  Until then the upload job says so and uploads nothing.")
+				if value, err := unityStore(s.setupDir).Bundle(); err == nil {
+					if out, err := ghCommand(value, "secret", "set", "UNITY_LICENSE", "--repo", s.repo, "--app", "actions"); err != nil {
+						ui.Say("  gh could not add the secret UNITY_LICENSE: %s", plain(out, 200))
+					} else {
+						ui.Say("  The secret UNITY_LICENSE of %s holds this machine's Unity licence, for CI's build.", s.repo)
+					}
+				} else {
+					ui.Say("  CI also needs a Unity licence to build. After the licence step below, run in the game's folder:")
+					ui.Say("  maestro unity secret. Until then the upload job says so and uploads nothing.")
+				}
 			}
 		}
 	}

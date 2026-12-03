@@ -284,7 +284,7 @@ func (c *itchCmd) report(ctx context.Context, local bool) int {
 		default:
 			for _, s := range []struct{ name, how string }{
 				{"BUTLER_API_KEY", "maestro itch key (it offers to add it)"},
-				{"UNITY_LICENSE", "the contents of an activated Unity_lic.ulf: gh secret set UNITY_LICENSE --repo " + repo + " < Unity_lic.ulf"},
+				{"UNITY_LICENSE", "maestro unity secret (it gives CI the licence of maestro unity activate)"},
 			} {
 				if slices.Contains(names, s.name) {
 					line(true, "the secret %s of %s", s.name, repo)

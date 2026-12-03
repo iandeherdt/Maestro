@@ -49,10 +49,23 @@ licence() {
     if [ -d /unity-licence ]; then
         cp -R /unity-licence/. "$HOME/"
     fi
-    if [ -n "${UNITY_LICENSE:-}" ]; then
-        mkdir -p "$HOME/.local/share/unity3d/Unity"
-        printf '%s' "$UNITY_LICENSE" > "$HOME/.local/share/unity3d/Unity/Unity_lic.ulf"
-    fi
+    case "${UNITY_LICENSE:-}" in
+        "") ;;
+        maestro-unity-licence-v1:*)
+            # The licence of the Maestro machine, packed by
+            # `maestro unity secret`: its files, gzipped tar in base64. It
+            # is bound to the sandbox's hostname and machine id, which the
+            # CI workflows give the container too.
+            t=$(mktemp -d)
+            printf '%s' "${UNITY_LICENSE#maestro-unity-licence-v1:}" | base64 -d | tar -xzf - -C "$t"
+            for d in .local/share/unity3d/Unity .config/unity3d/Unity/licenses; do
+                if [ -d "$t/$d" ]; then mkdir -p "$HOME/$d" && cp -R "$t/$d/." "$HOME/$d/"; fi
+            done
+            rm -rf "$t" ;;
+        *)
+            mkdir -p "$HOME/.local/share/unity3d/Unity"
+            printf '%s' "$UNITY_LICENSE" > "$HOME/.local/share/unity3d/Unity/Unity_lic.ulf" ;;
+    esac
     if [ -z "$(find "$HOME/.local/share/unity3d/Unity" "$HOME/.config/unity3d/Unity/licenses" "$HOME/Library/Unity/licenses" -type f 2>/dev/null | head -n 1)" ]; then
         echo "conventions: there is no Unity licence, so Unity cannot open the project or run its tests." >&2
         echo "On the machine that runs Maestro: maestro unity activate. In CI: the UNITY_LICENSE secret." >&2

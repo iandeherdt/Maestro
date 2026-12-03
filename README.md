@@ -1108,8 +1108,10 @@ What only you can do, once:
 1. On itch.io, make the game's page (Dashboard, Create new project), with Kind of project: HTML.
    Keep it a draft for now. Make an API key at
    [your itch.io API keys](https://itch.io/user/settings/api-keys).
-2. Add the repository secret `UNITY_LICENSE`, the same licence file the `conventions-unity`
-   workflow uses: `gh secret set UNITY_LICENSE --repo you/my-game < Unity_lic.ulf`.
+2. Give CI the Unity licence: `maestro unity secret`, in the game's folder after
+   `maestro unity activate`. It sets the repository secret `UNITY_LICENSE` to Maestro's licence,
+   packed into one value, and the workflows run Unity with the sandbox's hostname and machine id,
+   which the licence is bound to. (The contents of an activated `Unity_lic.ulf` work too.)
 3. After the first upload, open the page's Edit screen once: tick "This file will be played in the
    browser" on the `html5` upload, set the viewport size (the game's resolution), and publish.
 
