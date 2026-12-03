@@ -848,7 +848,7 @@ project hold: every rule in a pack names the tool that checks it, and the checks
 agent cannot skip them.
 
 ```sh
-maestro conventions                 # the packs: blender, dotnet, godot, klad, typescript, unity
+maestro conventions                 # the packs: blender, dotnet, godot, itch, klad, typescript, unity
 maestro conventions show dotnet     # every rule, and the tool that enforces it
 maestro conventions check           # in a checkout: the quick checks of the packs in it
 ```
@@ -859,6 +859,7 @@ maestro conventions check           # in a checkout: the quick checks of the pac
 | `godot` | A Godot 4 project in GDScript, with GUT | the project on the image's Godot version, every script parses, gdformat, gdlint, every asset imported with its `.uid` and `.import` files, GUT tests pass. Comes with the skill `godot-dev`. See [Game development](#game-development) |
 | `dotnet` | C# with one solution in the root | `dotnet format`, warnings as errors with the .NET analyzers and SonarAnalyzer, security rules, limits on file and method size, tests, 80% coverage per test project, no vulnerable packages |
 | `unity` | A Unity project in the root, on the Unity version of the image | every asset has its `.meta` file and no GUID is used twice, assets saved as text, the project on the Editor's version, scripts compile in Unity, EditMode and PlayMode tests pass, packages changed by the owner only. Comes with the skill `unity-dev`. Needs a Unity licence: see [Game development](#game-development) |
+| `itch` | Publishing a Unity game to [itch.io](https://itch.io) for the browser, with butler | the upload settings are valid; CI builds main for WebGL (gzip with the decompression fallback) and uploads it with butler; the API key stays a CI secret. See [Publishing to itch.io](#publishing-to-itchio) |
 | `klad` | 2D art painted with [klad](https://github.com/klad-app/klad) through its command line | every drawing exports, every committed picture is exactly what its drawing exports to now. Comes with the skill `klad-art`. See [Generated art](#game-development) |
 | `typescript` | TypeScript with React, Next.js or TanStack, npm or pnpm | Prettier, ESLint without warnings (typescript-eslint strict, React, hooks, accessibility, SonarJS, security, the framework's own rules), limits on size and complexity, strict type check, tests with vitest, 80% coverage of all source files, no vulnerable packages |
 
@@ -1053,6 +1054,53 @@ real licence.
 Not yet run against Unity's servers: the activation, the package download in `prepare.sh` and the
 tests with a real licence. Git LFS is not supported yet: files kept in LFS arrive in the
 workspace as pointer files.
+
+### Publishing to itch.io
+
+The `itch` pack puts a Unity game on [itch.io](https://itch.io), playable in the browser. On every
+push to main, CI builds the game for WebGL and uploads it with
+[butler](https://itchio.itch.io/butler), itch.io's command line uploader. An upload whose files
+did not change is skipped, and the version shown on itch.io is the commit.
+
+```sh
+maestro conventions apply unity itch   # in a checkout of the Unity project
+maestro conventions enable unity itch
+```
+
+What only you can do, once:
+
+1. On itch.io, make the game's page (Dashboard, Create new project), with Kind of project: HTML.
+   Keep it a draft for now.
+2. In `conventions/itch/settings.sh`, set `ITCH_TARGET` to `USER/GAME`, from the page's address
+   `https://USER.itch.io/GAME`. `ITCH_CHANNEL` is `html5` unless you change it.
+3. Add two repository secrets: `BUTLER_API_KEY`, a key from
+   [your itch.io API keys](https://itch.io/user/settings/api-keys), and `UNITY_LICENSE`, the same
+   licence file the `conventions-unity` workflow uses.
+4. After the first upload, open the page's Edit screen once: tick "This file will be played in the
+   browser" on the `html5` upload, set the viewport size (the game's resolution), and publish.
+
+The scenes are those of the build's scene list (File > Build Profiles), so commit
+`ProjectSettings/EditorBuildSettings.asset` with them. The build is compressed with gzip and has
+the decompression fallback on, because itch.io serves the files without saying they are
+compressed; both are set for the build only, and the project's own settings stay as they are.
+
+The settings are checked like any other rule (`conventions-itch` on the pull request, and by the
+service before it pushes), and the agent cannot change them. Nothing the agent makes is uploaded
+from its workspace: CI builds what was merged. The API key is given to the upload step only,
+never to the build, which runs the game's own editor code. Until the target and both secrets are
+there, the publish job says what is missing and uploads nothing. Start it by hand from the
+Actions page (`conventions-itch`, Run workflow) to upload without a new commit.
+
+From your own Mac, with the Web Build Support module installed in Unity Hub:
+
+```sh
+BUTLER_API_KEY=... sh conventions/itch/publish.sh                  # build and upload
+BUTLER_API_KEY=... ITCH_TARGET=you/test-page sh conventions/itch/publish.sh   # another page, once
+sh conventions/itch/build.sh                                         # only the build, in Builds/itch/html5
+```
+
+Only Unity, and only the browser build, for now. Not yet run against itch.io or with a real
+licence in CI.
 
 ### Godot
 

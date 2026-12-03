@@ -1,0 +1,90 @@
+# The itch.io upload. On a pull request this only checks the settings in
+# conventions/itch/settings.sh (the check conventions-itch, which the Maestro
+# service also runs before it pushes). On a push to main, and when started by
+# hand from the Actions page, the publish job builds the game for the browser
+# in Unity and uploads it to itch.io with butler.
+#
+# The publish job needs two repository secrets:
+#   BUTLER_API_KEY  an API key from https://itch.io/user/settings/api-keys
+#   UNITY_LICENSE   the contents of an activated licence file, Unity_lic.ulf
+#                   (see the comment at the top of conventions-unity.yml)
+# and ITCH_TARGET set in conventions/itch/settings.sh. Without them it says
+# what is missing and uploads nothing; it does not fail.
+#
+# The Editor image is larger than the free disk of a GitHub-hosted runner,
+# so the first step deletes preinstalled toolchains the job does not use.
+name: conventions-itch
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  conventions-itch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The itch.io settings
+        run: sh conventions/itch/verify.sh
+
+  publish:
+    needs: conventions-itch
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    # One upload at a time; a newer commit replaces one that waits.
+    concurrency:
+      group: itch-publish
+      cancel-in-progress: false
+    env:
+      UNITY_IMAGE: unityci/editor:ubuntu-6000.5.8f1-webgl-4.0.0@sha256:ea5110781c3941d19af73ba67c79611cc9b32f13d7de724042689293f6738896
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: What is there to publish with
+        id: ready
+        run: |
+          . conventions/itch/settings.sh
+          missing=
+          [ -n "$ITCH_TARGET" ] || missing="$missing ITCH_TARGET in conventions/itch/settings.sh,"
+          [ -n "$BUTLER_API_KEY" ] || missing="$missing the secret BUTLER_API_KEY,"
+          [ -n "$UNITY_LICENSE" ] || missing="$missing the secret UNITY_LICENSE,"
+          if [ -n "$missing" ]; then
+            echo "::warning title=Not uploaded to itch.io::Missing:${missing%,}. See the comment at the top of .github/workflows/conventions-itch.yml."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Room for the Unity Editor image
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift \
+            /usr/local/share/boost /usr/local/share/powershell /usr/local/share/chromium /usr/local/lib/node_modules \
+            /opt/hostedtoolcache /opt/microsoft /opt/google /opt/az
+          docker image prune --all --force > /dev/null
+          df -h /
+      - name: Unity Editor image, with WebGL
+        if: steps.ready.outputs.go == 'true'
+        run: docker pull --quiet "$UNITY_IMAGE"
+      - name: Build for the browser
+        if: steps.ready.outputs.go == 'true'
+        # The API key is not given to the build: the build runs the game's
+        # own editor code.
+        run: |
+          docker run --rm -e UNITY_LICENSE -v "$PWD:/work" -w /work "$UNITY_IMAGE" \
+            sh -c 'sh conventions/unity/prepare.sh && sh conventions/itch/build.sh'
+          sudo chown -R "$(id -u):$(id -g)" .
+      - name: Upload to itch.io
+        if: steps.ready.outputs.go == 'true'
+        run: sh conventions/itch/push.sh
+      - name: The build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unity-build-log
+          path: Logs/
+          if-no-files-found: ignore
