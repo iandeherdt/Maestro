@@ -145,3 +145,30 @@ func TestUnityLicenceFromSecret(t *testing.T) {
 		}
 	}
 }
+
+// apply --replace brings a pack's files up to date but keeps the
+// project's own settings.sh, such as the itch.io page.
+func TestReplaceKeepsTheSettings(t *testing.T) {
+	dir := itchCheckout(t, "ITCH_TARGET=ian/my-game\n")
+	os.MkdirAll(filepath.Join(dir, "ProjectSettings"), 0o755)
+	os.WriteFile(filepath.Join(dir, "ProjectSettings", "ProjectVersion.txt"), []byte("m_EditorVersion: 6000.5.8f1\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "conventions/itch/push.sh"), []byte("old\n"), 0o644)
+	p, _ := Get("itch")
+	rep, err := p.Apply(dir, false)
+	if err != nil || len(rep.Conflicts) != 1 || rep.Conflicts[0] != "conventions/itch/push.sh" {
+		t.Fatalf("without --replace: %+v %v", rep, err)
+	}
+	rep, err = p.Apply(dir, true)
+	if err != nil || len(rep.Kept) != 1 || rep.Kept[0] != "conventions/itch/settings.sh" {
+		t.Fatalf("with --replace: %+v %v", rep, err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, "conventions/itch/settings.sh")); !strings.Contains(string(raw), "ITCH_TARGET=ian/my-game") {
+		t.Fatalf("the settings were replaced:\n%s", raw)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, "conventions/itch/push.sh")); string(raw) == "old\n" {
+		t.Fatal("push.sh was not replaced")
+	}
+	if !IsSettings("conventions/klad/settings.sh") || IsSettings("conventions/klad/env.sh") {
+		t.Fatal("IsSettings")
+	}
+}

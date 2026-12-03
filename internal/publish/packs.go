@@ -97,7 +97,7 @@ func (p *Publisher) UpdatePacks(ctx context.Context) (PackUpdate, error) {
 			if err != nil {
 				return out, err
 			}
-			if has && string(now) == string(own[n]) {
+			if has && (string(now) == string(own[n]) || conventions.IsSettings(n)) {
 				continue
 			}
 			if strings.HasPrefix(n, workflowDir) {

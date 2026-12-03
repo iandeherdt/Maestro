@@ -249,6 +249,12 @@ func (p *Pack) Guide() string {
 
 func cell(s string) string { return strings.ReplaceAll(s, "|", "\\|") }
 
+// IsSettings reports whether a file of a pack is the project's own
+// settings of it (conventions/<pack>/settings.sh): written once, then the
+// owner's. Neither apply --replace nor the service's pack updates
+// overwrite it.
+func IsSettings(name string) bool { return path.Base(name) == "settings.sh" }
+
 // GuidePath is where Guide is written.
 func (p *Pack) GuidePath() string { return "conventions/" + p.Name + "/RULES.md" }
 
@@ -300,6 +306,9 @@ type Report struct {
 	Unchanged []string
 	// Conflicts exist with other content and were left alone.
 	Conflicts []string
+	// Kept are the project's settings of a pack (settings.sh), which
+	// differ from the pack's defaults and are never replaced.
+	Kept []string
 	// Ignored are the lines added to .gitignore.
 	Ignored []string
 }
@@ -365,6 +374,9 @@ func (p *Pack) Apply(dir string, replace bool) (Report, error) {
 			return rep, err
 		case bytes.Equal(old, files[n]):
 			rep.Unchanged = append(rep.Unchanged, n)
+		case IsSettings(n):
+			// The project's own settings of a pack; --replace keeps them.
+			rep.Kept = append(rep.Kept, n)
 		case replace:
 			todo[n] = true
 		default:

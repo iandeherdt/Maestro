@@ -247,6 +247,9 @@ func applyConventions(list []*conventions.Pack, args []string, stdout, stderr io
 		for _, n := range rep.Unchanged {
 			fmt.Fprintln(stdout, "  same   "+n)
 		}
+		for _, n := range rep.Kept {
+			fmt.Fprintln(stdout, "  kept   "+n+" (your settings)")
+		}
 		if len(rep.Ignored) > 0 {
 			fmt.Fprintf(stdout, "  added to .gitignore: %s\n", strings.Join(rep.Ignored, ", "))
 		}

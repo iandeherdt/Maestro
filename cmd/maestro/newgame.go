@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -665,7 +664,7 @@ func packChanged(dir string, p *conventions.Pack) []string {
 	}
 	var out []string
 	for name, raw := range files {
-		if path.Base(name) == "settings.sh" {
+		if conventions.IsSettings(name) {
 			continue
 		}
 		if have, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name))); err != nil || !bytes.Equal(have, raw) {
