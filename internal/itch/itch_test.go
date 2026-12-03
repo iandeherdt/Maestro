@@ -2,6 +2,7 @@ package itch
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -65,6 +66,8 @@ func TestClient(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
+		case "/credentials/info":
+			w.Write([]byte(`{"type":"key"}`))
 		case "/profile":
 			w.Write([]byte(`{"user":{"username":"ian","id":1}}`))
 		case "/profile/games":
@@ -89,6 +92,12 @@ func TestClient(t *testing.T) {
 	}
 	if _, ok := Find(games, "ian/nope"); ok {
 		t.Fatal("found a page that is not there")
+	}
+	if info, err := c.Info(ctx); err != nil || info.Type != "key" {
+		t.Fatalf("%+v %v", info, err)
+	}
+	if !IsScope(&APIError{Messages: []string{"api key does not permit `profile:me`"}}) || IsScope(errors.New("x")) || IsScope(&APIError{Messages: []string{"invalid key"}}) {
+		t.Fatal("IsScope")
 	}
 	bad := &Client{Base: srv.URL, Key: "bad"}
 	if _, err := bad.User(ctx); err == nil || !strings.Contains(err.Error(), "invalid key") {

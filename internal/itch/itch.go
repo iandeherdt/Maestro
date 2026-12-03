@@ -180,7 +180,7 @@ func (c *Client) get(ctx context.Context, path string, into any) error {
 	}
 	_ = json.Unmarshal(body, &e)
 	if len(e.Errors) > 0 {
-		return fmt.Errorf("itch.io: %s", strings.Join(e.Errors, "; "))
+		return &APIError{Messages: e.Errors}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("itch.io answered %s", resp.Status)
@@ -189,6 +189,42 @@ func (c *Client) get(ctx context.Context, path string, into any) error {
 		return fmt.Errorf("itch.io: an answer that is not JSON: %w", err)
 	}
 	return nil
+}
+
+// APIError is an error itch.io answered with.
+type APIError struct{ Messages []string }
+
+func (e *APIError) Error() string { return "itch.io: " + strings.Join(e.Messages, "; ") }
+
+// IsScope reports whether itch.io refused a request because the key is
+// limited to other scopes. The key itself is good then.
+func IsScope(err error) bool {
+	var e *APIError
+	if !errors.As(err, &e) {
+		return false
+	}
+	for _, m := range e.Messages {
+		if strings.Contains(m, "does not permit") {
+			return true
+		}
+	}
+	return false
+}
+
+// Credentials says what a key is: "key" or "jwt", and the scopes it is
+// limited to, none for a key that may do everything.
+type Credentials struct {
+	Type   string   `json:"type"`
+	Scopes []string `json:"scopes"`
+}
+
+// Info checks the key itself. Every key may ask this, whatever its scopes.
+func (c *Client) Info(ctx context.Context) (Credentials, error) {
+	var out Credentials
+	if err := c.get(ctx, "/credentials/info", &out); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 // User is the user name the key acts as.
@@ -226,4 +262,29 @@ func Find(games []Game, target string) (Game, bool) {
 		}
 	}
 	return Game{}, false
+}
+
+// Who checks the key and says whom it acts as. A key limited to scopes
+// that do not include the profile is good, but cannot say whom it acts
+// as: then user is empty and err nil.
+func (c *Client) Who(ctx context.Context) (user string, cred Credentials, err error) {
+	if cred, err = c.Info(ctx); err != nil {
+		return "", cred, err
+	}
+	user, err = c.User(ctx)
+	if IsScope(err) {
+		return "", cred, nil
+	}
+	return user, cred, err
+}
+
+// Describe says in words whom a key acts as, for Who's answer.
+func Describe(user string, cred Credentials) string {
+	if user != "" {
+		return "acts as " + user
+	}
+	if len(cred.Scopes) > 0 {
+		return "is limited to " + strings.Join(cred.Scopes, ", ")
+	}
+	return "is accepted"
 }
