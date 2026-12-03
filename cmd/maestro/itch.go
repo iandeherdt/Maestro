@@ -234,16 +234,22 @@ func (c *itchCmd) report(ctx context.Context, local bool) int {
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		cl := c.client(key)
-		user, err := cl.User(cctx)
+		user, cred, err := cl.Who(cctx)
 		if err != nil {
 			line(false, "itch.io does not accept the stored key: %v", err)
 			note("store a new one: maestro itch key")
 		} else {
-			line(true, "the API key acts as %s on itch.io", plain(user, 60))
+			line(true, "the API key %s on itch.io", plain(itch.Describe(user, cred), 200))
+			if user == "" {
+				user = "the key"
+			}
 			if settings.Target != "" {
 				games, err := cl.Games(cctx)
 				g, found := itch.Find(games, settings.Target)
 				switch {
+				case itch.IsScope(err):
+					fmt.Fprintf(c.out, "  --    the key may not list your pages (it lacks the scope profile:games), so %s is not checked here\n", settings.Target)
+					note("butler checks it on the first upload; a key from https://itch.io/user/settings/api-keys without limits checks it here too")
 				case err != nil:
 					line(false, "the pages of %s cannot be listed: %v", plain(user, 60), err)
 				case !found:
@@ -365,7 +371,7 @@ func (c *itchCmd) key(ctx context.Context) int {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	user, err := c.client(key).User(cctx)
+	user, cred, err := c.client(key).Who(cctx)
 	if err != nil {
 		fmt.Fprintln(c.err, "Nothing was stored.")
 		return report(c.err, explain("itch.io did not accept the key: %v", err))
@@ -373,8 +379,8 @@ func (c *itchCmd) key(ctx context.Context) int {
 	if err := writeItchKey(c.setupDir, key); err != nil {
 		return report(c.err, err)
 	}
-	fmt.Fprintf(c.out, "Stored in %s. The key acts as %s on itch.io.\n", itchKeyFile(c.setupDir), plain(user, 60))
-	if s, err := itch.ReadSettings(c.dir); err == nil && s.Target != "" && !strings.EqualFold(strings.SplitN(s.Target, "/", 2)[0], user) {
+	fmt.Fprintf(c.out, "Stored in %s. The key %s on itch.io.\n", itchKeyFile(c.setupDir), plain(itch.Describe(user, cred), 200))
+	if s, err := itch.ReadSettings(c.dir); err == nil && s.Target != "" && user != "" && !strings.EqualFold(strings.SplitN(s.Target, "/", 2)[0], user) {
 		fmt.Fprintf(c.out, "Note: the page %s is not under %s; the key can upload there only if %s is a collaborator on it.\n", s.Target, plain(user, 60), plain(user, 60))
 	}
 	repo := c.repo()

@@ -118,7 +118,7 @@ func (s *gameItch) Run(ctx context.Context, ui *setup.UI, st *setup.State) error
 			continue
 		}
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		user, err := (&itch.Client{Base: itchBase, Key: k}).User(cctx)
+		user, cred, err := (&itch.Client{Base: itchBase, Key: k}).Who(cctx)
 		cancel()
 		if err != nil {
 			ui.Say("  itch.io did not accept it: %v", err)
@@ -127,7 +127,7 @@ func (s *gameItch) Run(ctx context.Context, ui *setup.UI, st *setup.State) error
 		if err := writeItchKey(s.setupDir, k); err != nil {
 			return err
 		}
-		ui.Say("  Stored. It acts as %s on itch.io.", plain(user, 60))
+		ui.Say("  Stored. It %s on itch.io.", plain(itch.Describe(user, cred), 200))
 		key = k
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)

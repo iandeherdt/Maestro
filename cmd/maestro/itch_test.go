@@ -14,16 +14,30 @@ import (
 
 const testItchKey = "abcdefghijklmnopqrstuvwxyz0123456789ABCD"
 
+// scopedKey, when set, is a key the fake itch.io limits to wharf.
+var scopedKey string
+
 // fakeItch is itch.io's API for one key, with the user ian and his pages.
 func fakeItch(t *testing.T) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if scopedKey != "" && r.Header.Get("Authorization") == "Bearer "+scopedKey {
+			if r.URL.Path == "/credentials/info" {
+				w.Write([]byte(`{"type":"key","scopes":["wharf"]}`))
+				return
+			}
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`{"errors":["api key does not permit ` + "`profile:me`" + `"]}`))
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer "+testItchKey {
 			w.WriteHeader(http.StatusForbidden)
 			w.Write([]byte(`{"errors":["invalid key"]}`))
 			return
 		}
 		switch r.URL.Path {
+		case "/credentials/info":
+			w.Write([]byte(`{"type":"key"}`))
 		case "/profile":
 			w.Write([]byte(`{"user":{"username":"ian"}}`))
 		case "/profile/games":
@@ -148,6 +162,18 @@ func TestItchSetKeyAndTest(t *testing.T) {
 	code, out = itchRun(t, "", append([]string{"test", "--upload", "--target", "ian/test-page"}, flags...)...)
 	if code != 0 || !strings.Contains(out, "publish "+testItchKey+" ian/test-page") {
 		t.Fatalf("upload: exit %d:\n%s", code, out)
+	}
+
+	// A key limited to other scopes is good: it is stored, and the page
+	// is not checked.
+	scopedKey = testItchKey[:30] + "SCOPED0000"
+	code, out = itchRun(t, scopedKey+"\nn\n", append([]string{"key"}, flags...)...)
+	if code != 0 || !strings.Contains(out, "is limited to wharf") {
+		t.Fatalf("a scoped key: exit %d:\n%s", code, out)
+	}
+	_, out = itchRun(t, "", append([]string{"test"}, flags...)...)
+	if !strings.Contains(out, "ok    the API key is limited to wharf") || !strings.Contains(out, "lacks the scope profile:games") || strings.Contains(out, "does not accept") {
+		t.Fatalf("test with a scoped key:\n%s", out)
 	}
 
 	if code, out := itchRun(t, "", append([]string{"remove"}, flags...)...); code != 0 || !strings.Contains(out, "removed") {
